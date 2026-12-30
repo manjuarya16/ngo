@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8">
+  <style>
+    body { font-family: Arial, sans-serif; margin: 40px; color: #333; }
+    h1 { color: #22c55e; border-bottom: 3px solid #4ade80; padding-bottom: 10px; }
+    h2 { color: #475569; margin-top: 30px; }
+    table { width: 100%; border-collapse: collapse; margin: 15px 0; }
+    th { background: #f1f5f9; padding: 12px; text-align: left; border: 1px solid #cbd5e1; font-weight: 600; }
+    td { padding: 10px; border: 1px solid #e2e8f0; }
+    .summary-box { background: #f0fdf4; padding: 15px; margin: 15px 0; border-radius: 8px; }
+    .metric { display: inline-block; margin: 10px 20px 10px 0; }
+    .metric-label { font-size: 12px; color: #64748b; }
+    .metric-value { font-size: 24px; font-weight: bold; color: #0f172a; }
+    .status-badge { padding: 4px 8px; border-radius: 4px; font-size: 11px; font-weight: 600; }
+    .status-completed { background: #d1fae5; color: #065f46; }
+    .status-pending { background: #fef3c7; color: #92400e; }
+    .status-in_progress { background: #dbeafe; color: #1e40af; }
+    .status-delayed { background: #fee2e2; color: #991b1b; }
+    .footer { margin-top: 40px; padding-top: 20px; border-top: 1px solid #cbd5e1; font-size: 12px; color: #64748b; }
+  </style>
+</head>
+<body>
+  <h1>Progress Report</h1>
+
+  <div>
+    <h2><%= project.project_name %></h2>
+    <p><strong>Project Code:</strong> <%= project.project_code || 'N/A' %></p>
+    <p><strong>Report Period:</strong> <%= periodStart || project.start_date || 'N/A' %> to <%= periodEnd || project.end_date || 'N/A' %></p>
+    <p><strong>Report Generated:</strong> <%= generatedAt %></p>
+  </div>
+
+  <div class="summary-box">
+    <h2>Progress Summary</h2>
+    <div class="metric">
+      <div class="metric-label">Milestones Completed</div>
+      <div class="metric-value"><%= completedMilestones %>/<%= totalMilestones %> (<%= milestonePct %>%)</div>
+    </div>
+    <div class="metric">
+      <div class="metric-label">Tasks Completed</div>
+      <div class="metric-value"><%= completedTasks %>/<%= totalTasks %> (<%= taskPct %>%)</div>
+    </div>
+    <div class="metric">
+      <div class="metric-label">Team Size</div>
+      <div class="metric-value"><%= team.length %></div>
+    </div>
+  </div>
+
+  <h2>Milestones Status</h2>
+  <table>
+    <thead>
+      <tr><th>#</th><th>Milestone</th><th>Target Date</th><th>Completion Date</th><th>Status</th></tr>
+    </thead>
+    <tbody>
+      <% if (milestones.length > 0) { milestones.forEach(function(milestone, i) { %>
+      <tr>
+        <td><%= i + 1 %></td>
+        <td><%= milestone.milestone_title || 'N/A' %></td>
+        <td><%= milestone.target_date ? new Date(milestone.target_date).toLocaleDateString('en-IN') : 'N/A' %></td>
+        <td><%= milestone.completion_date ? new Date(milestone.completion_date).toLocaleDateString('en-IN') : '-' %></td>
+        <td><span class="status-badge status-<%= milestone.status || 'pending' %>"><%= milestone.status || 'pending' %></span></td>
+      </tr>
+      <% }); } else { %>
+      <tr><td colspan="5" style="text-align:center;color:#94a3b8;">No milestones defined</td></tr>
+      <% } %>
+    </tbody>
+  </table>
+
+  <h2>Tasks Status</h2>
+  <table>
+    <thead>
+      <tr><th>Task</th><th>Assigned To</th><th>Due Date</th><th>Priority</th><th>Status</th></tr>
+    </thead>
+    <tbody>
+      <% if (tasks.length > 0) { tasks.forEach(function(task) { %>
+      <tr>
+        <td><%= task.task_title || 'N/A' %></td>
+        <td><%= task.assignee_name || 'Unassigned' %></td>
+        <td><%= task.due_date ? new Date(task.due_date).toLocaleDateString('en-IN') : 'N/A' %></td>
+        <td><%= task.priority || 'medium' %></td>
+        <td><span class="status-badge status-<%= task.status || 'todo' %>"><%= task.status || 'todo' %></span></td>
+      </tr>
+      <% }); } else { %>
+      <tr><td colspan="5" style="text-align:center;color:#94a3b8;">No tasks defined</td></tr>
+      <% } %>
+    </tbody>
+  </table>
+
+  <h2>Team Members</h2>
+  <table>
+    <thead>
+      <tr><th>Name</th><th>Role</th><th>Status</th><th>Hours Logged</th></tr>
+    </thead>
+    <tbody>
+      <% if (team.length > 0) { team.forEach(function(member) { %>
+      <tr>
+        <td><%= member.member_name || 'N/A' %></td>
+        <td><%= member.role || 'Volunteer' %></td>
+        <td><span class="status-badge status-<%= member.status || 'active' %>"><%= member.status || 'active' %></span></td>
+        <td><%= member.hours_logged || 0 %> hrs</td>
+      </tr>
+      <% }); } else { %>
+      <tr><td colspan="4" style="text-align:center;color:#94a3b8;">No team members assigned</td></tr>
+      <% } %>
+    </tbody>
+  </table>
+
+  <div class="footer">
+    <p>This is an auto-generated report from the NGO Management System.</p>
+    <p>Generated on <%= generatedAt %></p>
+  </div>
+</body>
+</html>

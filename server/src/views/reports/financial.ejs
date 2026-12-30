@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8">
+  <style>
+    body { font-family: Arial, sans-serif; margin: 40px; color: #333; }
+    h1 { color: #1e40af; border-bottom: 3px solid #3b82f6; padding-bottom: 10px; }
+    h2 { color: #475569; margin-top: 30px; }
+    h3 { color: #64748b; margin-top: 20px; }
+    table { width: 100%; border-collapse: collapse; margin: 15px 0; }
+    th { background: #f1f5f9; padding: 12px; text-align: left; border: 1px solid #cbd5e1; font-weight: 600; }
+    td { padding: 10px; border: 1px solid #e2e8f0; }
+    .summary-box { background: #f8fafc; padding: 15px; margin: 15px 0; border-radius: 8px; }
+    .metric { display: inline-block; margin: 10px 20px 10px 0; }
+    .metric-label { font-size: 12px; color: #64748b; }
+    .metric-value { font-size: 24px; font-weight: bold; color: #0f172a; }
+    .footer { margin-top: 40px; padding-top: 20px; border-top: 1px solid #cbd5e1; font-size: 12px; color: #64748b; }
+  </style>
+</head>
+<body>
+  <h1>Financial Report</h1>
+
+  <div>
+    <h2><%= project.project_name %></h2>
+    <p><strong>Project Code:</strong> <%= project.project_code || 'N/A' %></p>
+    <p><strong>Report Period:</strong> <%= periodStart || project.start_date || 'N/A' %> to <%= periodEnd || project.end_date || 'N/A' %></p>
+    <p><strong>Report Generated:</strong> <%= generatedAt %></p>
+    <% if (fundingType) { %><p><strong>Funding Type:</strong> <%= fundingType %></p><% } %>
+  </div>
+
+  <% if (fundingType === 'CSR') { %>
+  <div style="background:#eff6ff;padding:15px;border-left:4px solid #3b82f6;margin:20px 0;">
+    <h3 style="color:#1e40af;margin:0 0 10px 0;">CSR Project Details</h3>
+    <p><strong>CSR Company:</strong> <%= project.csr_company_name || 'N/A' %></p>
+    <p><strong>CSR Approval No:</strong> <%= project.csr_approval_no || 'N/A' %></p>
+    <p><strong>Beneficiaries Served:</strong> <%= project.beneficiaries_count || 0 %></p>
+  </div>
+  <% } else if (fundingType === 'Government') { %>
+  <div style="background:#f0fdf4;padding:15px;border-left:4px solid #22c55e;margin:20px 0;">
+    <h3 style="color:#15803d;margin:0 0 10px 0;">Government Scheme Details</h3>
+    <p><strong>Scheme Name:</strong> <%= project.scheme_name || 'N/A' %></p>
+    <p><strong>Sanction Order No:</strong> <%= project.sanction_order_no || 'N/A' %></p>
+    <p><strong>UC Number:</strong> <%= project.uc_number || 'N/A' %></p>
+  </div>
+  <% } %>
+
+  <div class="summary-box">
+    <h2>Budget Summary</h2>
+    <div class="metric">
+      <div class="metric-label">Total Allocated</div>
+      <div class="metric-value">₹<%= totalAllocated.toLocaleString('en-IN') %></div>
+    </div>
+    <div class="metric">
+      <div class="metric-label">Total Utilized</div>
+      <div class="metric-value" style="color:#3b82f6;">₹<%= totalUtilized.toLocaleString('en-IN') %></div>
+    </div>
+    <div class="metric">
+      <div class="metric-label">Remaining</div>
+      <div class="metric-value" style="color:#22c55e;">₹<%= (totalAllocated - totalUtilized).toLocaleString('en-IN') %></div>
+    </div>
+    <div class="metric">
+      <div class="metric-label">Utilization</div>
+      <div class="metric-value"><%= utilizationPct %>%</div>
+    </div>
+  </div>
+
+
+
+  <h2>Expenses Detail</h2>
+  <table>
+    <thead>
+      <tr><th>Date</th><th>Category</th><th>Amount</th><th>Payment Mode</th><th>Description</th></tr>
+    </thead>
+    <tbody>
+      <% if (expenses.length > 0) { expenses.forEach(function(expense) { %>
+      <tr>
+        <td><%= expense.expense_date ? new Date(expense.expense_date).toLocaleDateString('en-IN') : 'N/A' %></td>
+        <td><%= expense.expense_category || 'N/A' %></td>
+        <td>₹<%= Number(expense.amount || 0).toLocaleString('en-IN') %></td>
+        <td><%= expense.payment_mode || 'N/A' %></td>
+        <td><%= expense.description || '-' %></td>
+      </tr>
+      <% }); } else { %>
+      <tr><td colspan="5" style="text-align:center;color:#94a3b8;">No expenses recorded</td></tr>
+      <% } %>
+    </tbody>
+  </table>
+
+  <h2>Stock Issued</h2>
+  <p><strong>Total Stock Value:</strong> ₹<%= totalStockValue.toLocaleString('en-IN') %></p>
+  <table>
+    <thead>
+      <tr><th>Item</th><th>Quantity</th><th>Unit Cost</th><th>Total Value</th><th>Issue Date</th></tr>
+    </thead>
+    <tbody>
+      <% if (stockIssued.length > 0) { stockIssued.forEach(function(stockItem) {
+        var itemValue = Number(stockItem.qty || 0) * Number(stockItem.unit_cost || 0);
+      %>
+      <tr>
+        <td><%= stockItem.item_name || 'N/A' %></td>
+        <td><%= stockItem.qty %> <%= stockItem.unit || '' %></td>
+        <td>₹<%= Number(stockItem.unit_cost || 0).toLocaleString('en-IN') %></td>
+        <td>₹<%= itemValue.toLocaleString('en-IN') %></td>
+        <td><%= stockItem.issue_date ? new Date(stockItem.issue_date).toLocaleDateString('en-IN') : 'N/A' %></td>
+      </tr>
+      <% }); } else { %>
+      <tr><td colspan="5" style="text-align:center;color:#94a3b8;">No stock issued</td></tr>
+      <% } %>
+    </tbody>
+  </table>
+
+  <div class="footer">
+    <p>This is an auto-generated report from the NGO Management System.</p>
+    <p>Generated on <%= generatedAt %></p>
+  </div>
+</body>
+</html>

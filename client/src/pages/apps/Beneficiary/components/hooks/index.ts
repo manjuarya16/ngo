@@ -1,0 +1,1 @@
+export { useBeneficiary } from "./useBeneficiary";

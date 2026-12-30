@@ -1,0 +1,184 @@
+import React, { useEffect, useState } from "react";
+import { useNavigate } from "react-router-dom";
+
+// components
+import { PageBreadcrumb } from "../../../../components";
+import {
+  handleErrorResponse,
+  handleSuccessResponse,
+  showWarningAlert,
+} from "@/utils/swalAlert";
+
+import { API } from "@/config";
+import { useUserStore } from "@/store";
+import { editFields } from "../Edit/fields";
+import { FormField } from "../Edit/data";
+
+const validateTaskDates = (data: any) => {
+  const errors: Record<string, string> = {};
+
+  if (!data.task_start_date) {
+    errors.task_start_date = "Start date is required";
+  }
+
+  if (
+    data.task_start_date &&
+    data.due_date &&
+    data.due_date < data.task_start_date
+  ) {
+    errors.due_date = "Due date cannot be before start date";
+  }
+
+  if (
+    data.task_start_date &&
+    data.completion_date &&
+    data.completion_date < data.task_start_date
+  ) {
+    errors.completion_date = "Completion date cannot be before start date";
+  }
+
+  if (
+    data.due_date &&
+    data.completion_date &&
+    data.completion_date < data.due_date
+  ) {
+    errors.completion_date = "Completion date cannot be before due date";
+  }
+
+  return errors;
+};
+
+const VolunteerTaskCreate = () => {
+  const navigate = useNavigate();
+  const { fetchUsers, users } = useUserStore();
+
+  const [formData, setFormData] = useState<any>({
+    user_id: "",
+    task_title: "",
+    task_description: "",
+    priority: "high",
+    status: "assigned",
+    task_start_date: "",
+    due_date: "",
+    completion_date: "",
+    remarks: "",
+    created_by: 1,
+  });
+  const [errors, setErrors] = useState<Record<string, string>>({});
+
+  useEffect(() => {
+    fetchUsers();
+  }, []);
+
+  const handleChange = (e: React.ChangeEvent<any>) => {
+    const { name, value, type } = e.target;
+    setFormData((prev: any) => {
+      const updated = {
+        ...prev,
+        [name]: type === "checkbox" ? e.target.checked : value,
+      };
+      if (name === "status" && value === "completed" && !prev.completion_date) {
+        updated.completion_date = new Date().toISOString().split("T")[0];
+      }
+      if (name === "status" && value !== "completed") {
+        updated.completion_date = "";
+      }
+      return updated;
+    });
+    setErrors((prev) => ({ ...prev, [name]: "" }));
+  };
+
+  const handleSubmit = async () => {
+    const validationErrors = validateTaskDates(formData);
+    if (Object.keys(validationErrors).length > 0) {
+      setErrors(validationErrors);
+      showWarningAlert(
+        "Invalid Dates",
+        Object.values(validationErrors)[0],
+      );
+      return;
+    }
+
+    try {
+      const payload = { ...formData };
+      const response = await API.post("/volunteer-task/add", payload);
+      handleSuccessResponse("Volunteer Task", "created", response);
+      navigate("/apps/volunteer-tasks");
+    } catch (error) {
+      handleErrorResponse("Volunteer Task", "create", error);
+    }
+  };
+
+  const handleCancel = () => {
+    navigate("/apps/volunteer-tasks");
+  };
+
+  // Map users to options for dropdown
+  const userOptions =
+    users?.map((u: any) => ({
+      label:
+        u.name ||
+        `${u.first_name || ""} ${u.last_name || ""}`.trim() ||
+        u.email ||
+        u.id,
+      value: u.id,
+    })) || [];
+
+  // attach options to editFields copy
+  const fieldsWithOptions = editFields.map((f: any) =>
+    f.key === "user_id" ? { ...f, options: userOptions } : f,
+  );
+
+  return (
+    <>
+      <PageBreadcrumb
+        name="Create Volunteer Task"
+        title="Create Volunteer Task"
+        breadCrumbItems={["Volunteer Tasks", "Create Volunteer Task"]}
+      />
+
+      <div className="grid lg:grid-cols-1 gap-6">
+        <div className="card p-6">
+          <div className="flex justify-between items-center mb-4">
+            <p className="card-title">Task Information</p>
+          </div>
+
+          <div className="grid md:grid-cols-2 gap-4">
+            {fieldsWithOptions
+              .filter((f: any) => f.key !== "completion_date")
+              .sort((a: any, b: any) => (a.order ?? 0) - (b.order ?? 0))
+              .map((field: any) => (
+                <FormField
+                  key={field.key}
+                  field={field}
+                  value={formData[field.key] || ""}
+                  onChange={handleChange}
+                  error={errors[field.key]}
+                />
+              ))}
+          </div>
+        </div>
+
+        <div className="mt-5 flex justify-start gap-3">
+          <button
+            type="button"
+            onClick={handleSubmit}
+            className="inline-flex items-center rounded-md border border-transparent bg-green-500 px-4 py-2 text-sm font-medium text-white shadow-sm hover:bg-green-600"
+          >
+            Create
+          </button>
+
+          <button
+            type="button"
+            onClick={handleCancel}
+            className="inline-flex items-center rounded-md border border-transparent bg-gray-400 px-4 py-2 text-sm font-medium text-white shadow-sm hover:bg-gray-500"
+          >
+            Cancel
+          </button>
+        </div>
+      </div>
+    </>
+  );
+};
+
+export default VolunteerTaskCreate;
