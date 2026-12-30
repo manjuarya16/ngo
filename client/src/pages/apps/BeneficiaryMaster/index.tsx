@@ -814,19 +814,6 @@ const ManageBeneficiaryMaster = () => {
                           }
                         />
                       )}
-                      {can_update && (
-                        <IconButton
-                          title="Edit Category"
-                          icon="mgc_edit_line"
-                          onClick={() =>
-                            openForm({
-                              level: "category",
-                              mode: "edit",
-                              item: category,
-                            })
-                          }
-                        />
-                      )}
                     </div>
                   </div>
                 </div>
@@ -915,6 +902,14 @@ const ManageBeneficiaryMaster = () => {
                                           item: type,
                                         })
                                       }
+                                    />
+                                  )}
+                                  {can_delete && (
+                                    <IconButton
+                                      title="Delete Type"
+                                      icon="mgc_delete_line"
+                                      tone="danger"
+                                      onClick={() => handleDelete(type, "type")}
                                     />
                                   )}
                                 </div>

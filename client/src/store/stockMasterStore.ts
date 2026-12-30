@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { API } from "@/config";
 import { handleErrorResponse } from "@/utils/swalAlert";
+import { useStockStore } from "@/store/stockStore";
 import type {
   StockMaster,
   StockMasterStore,
@@ -78,6 +79,8 @@ export const useStockMasterStore = create<StockMasterStore>((set) => ({
       await API.post("/stock-master/add-category-type", data);
       const state = useStockMasterStore.getState();
       await state.getAllMasters();
+      useStockStore.getState().getItems().catch(() => {});
+      useStockStore.getState().fetchBenefitCategories().catch(() => {});
       set({ loading: false });
     } catch (error) {
       set({ error: (error as any).message, loading: false });
@@ -91,6 +94,8 @@ export const useStockMasterStore = create<StockMasterStore>((set) => ({
       await API.post("/stock-master/add", data);
       const state = useStockMasterStore.getState();
       await state.getAllMasters();
+      useStockStore.getState().getItems().catch(() => {});
+      useStockStore.getState().fetchBenefitCategories().catch(() => {});
       set({ loading: false });
     } catch (error) {
       set({ error: (error as any).message, loading: false });
@@ -104,6 +109,8 @@ export const useStockMasterStore = create<StockMasterStore>((set) => ({
       await API.put("/stock-master/update", data);
       const state = useStockMasterStore.getState();
       await state.getAllMasters();
+      useStockStore.getState().getItems().catch(() => {});
+      useStockStore.getState().fetchBenefitCategories().catch(() => {});
       set({ loading: false, selectedMaster: null });
     } catch (error) {
       set({ error: (error as any).message, loading: false });
@@ -117,6 +124,8 @@ export const useStockMasterStore = create<StockMasterStore>((set) => ({
       await API.delete(`/stock-master/delete/${id}`);
       const state = useStockMasterStore.getState();
       await state.getAllMasters();
+      useStockStore.getState().getItems().catch(() => {});
+      useStockStore.getState().fetchBenefitCategories().catch(() => {});
       set({ loading: false });
     } catch (error) {
       set({ error: (error as any).message, loading: false });

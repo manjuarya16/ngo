@@ -133,7 +133,7 @@ const DocumentTab: React.FC<DocumentTabProps> = ({
 
   return (
     <div className="space-y-6">
-      <div className="bg-slate-50 p-6 rounded-lg border border-slate-200">
+      <div className="bg-white dark:bg-gray-800 p-6 rounded-lg border border-gray-200 dark:border-gray-700">
         <h3 className="font-semibold mb-4">
           {editingIndex !== null ? "Edit Document" : "Add Document"}
         </h3>
@@ -192,7 +192,6 @@ const DocumentTab: React.FC<DocumentTabProps> = ({
               setErrors((prev) => ({ ...prev, file_path: "", file_size: "" }));
             }}
           />
-          <p className="text-sm text-slate-500 mt-2">PDF, JPG, PNG · max 5MB</p>
           {errors.file_path && (
             <p className="text-red-500 text-sm mt-1">{errors.file_path}</p>
           )}
@@ -226,7 +225,7 @@ const DocumentTab: React.FC<DocumentTabProps> = ({
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full table-auto">
-              <thead className="bg-slate-100">
+              <thead className="bg-transparent border-b border-gray-200 dark:border-gray-700">
                 <tr>
                   <th className="p-3 text-left">Document Type</th>
                   <th className="p-3 text-left">Document Number</th>

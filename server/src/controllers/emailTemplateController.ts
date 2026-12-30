@@ -1,9 +1,11 @@
 import { Request, Response } from "express";
 import { EmailTemplateService } from "../services/emailTemplateService";
+import { getActiveOrganizationId } from "../common/util/tenantHelper";
 
 export const getEmailTemplates = async (req: Request, res: Response) => {
   try {
-    const templates = await EmailTemplateService.getAllTemplates();
+    const orgId = getActiveOrganizationId(req);
+    const templates = await EmailTemplateService.getAllTemplates(orgId);
     res.status(200).json(templates);
   } catch (error) {
     console.error("Error fetching email templates:", error);
@@ -14,7 +16,8 @@ export const getEmailTemplates = async (req: Request, res: Response) => {
 export const getEmailTemplateByType = async (req: Request, res: Response) => {
   try {
     const { type } = req.params;
-    const template = await EmailTemplateService.getTemplateByType(type as string);
+    const orgId = getActiveOrganizationId(req);
+    const template = await EmailTemplateService.getTemplateByType(type as string, orgId);
     
     if (!template) {
       return res.status(404).json({ error: "Template not found" });
@@ -31,12 +34,13 @@ export const updateEmailTemplate = async (req: Request, res: Response) => {
   try {
     const { type } = req.params;
     const { subject, body_html } = req.body;
+    const orgId = getActiveOrganizationId(req);
 
     if (!subject || !body_html) {
       return res.status(400).json({ error: "Subject and body_html are required" });
     }
 
-    const template = await EmailTemplateService.updateTemplate(type as string, subject, body_html);
+    const template = await EmailTemplateService.updateTemplate(type as string, subject, body_html, orgId);
     
     if (!template) {
       return res.status(404).json({ error: "Template not found" });

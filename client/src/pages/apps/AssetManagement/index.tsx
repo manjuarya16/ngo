@@ -3,6 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { PageBreadcrumb } from "@/components";
 import { useAssetStore } from "@/store/assetStore";
 import { handleSuccessResponse, showConfirmDialog } from "@/utils/swalAlert";
+import API from "@/config";
 import ItemsTab from "./components/tabs/ItemsTab";
 import AssetInTab from "./components/tabs/AssetInTab";
 import AssetOutTab from "./components/tabs/AssetOutTab";
@@ -23,14 +24,16 @@ const fmtNumber = (value: number | string | null | undefined): string => {
 
 const ITEMS_PER_PAGE = 10;
 
-const paginate = <T extends { id?: number | string; created_at?: string }>(rows: T[], page: number) => {
-  const sorted = [...rows].sort((a, b) => Number(b.id ?? 0) - Number(a.id ?? 0));
-  const totalPages = Math.ceil(sorted.length / ITEMS_PER_PAGE);
+const paginate = <T extends { id?: number | string; created_at?: string }>(
+  rows: T[],
+  page: number,
+) => {
+  const totalPages = Math.max(1, Math.ceil(rows.length / ITEMS_PER_PAGE));
   const startIndex = (page - 1) * ITEMS_PER_PAGE;
   return {
     totalPages,
     startIndex,
-    rows: sorted.slice(startIndex, startIndex + ITEMS_PER_PAGE),
+    rows: rows.slice(startIndex, startIndex + ITEMS_PER_PAGE),
   };
 };
 
@@ -47,7 +50,6 @@ const AssetManagementApp = () => {
     assetItems,
     assetItemsTotal,
     assetInRecords,
-    assetInTotal,
     assetOutRecords,
     assetLedger,
     assetItemSummary,
@@ -55,7 +57,7 @@ const AssetManagementApp = () => {
     categories,
     loading,
     fetchAssetItemsPaginated,
-    fetchAssetInPaginated,
+    fetchAssetIn,
     fetchAssetOut,
     fetchAssetLedger,
     fetchAssetItemSummary,
@@ -68,7 +70,12 @@ const AssetManagementApp = () => {
   );
   const [search, setSearch] = useState("");
   const [categoryFilter, setCategoryFilter] = useState("All");
-  const [ledgerItemId, setLedgerItemId] = useState("All");
+  const [itemFilter, setItemFilter] = useState("All");
+  const [ledgerTxnTypeFilter, setLedgerTxnTypeFilter] = useState<
+    "All" | "IN" | "OUT"
+  >("All");
+
+  const [allItems, setAllItems] = useState<AssetItem[]>([]);
   const [itemsPage, setItemsPage] = useState(1);
   const [assetInPage, setAssetInPage] = useState(1);
   const [assetOutPage, setAssetOutPage] = useState(1);
@@ -77,6 +84,13 @@ const AssetManagementApp = () => {
 
   useEffect(() => {
     void (async () => {
+      try {
+        const res = await API.get("/asset/items");
+        setAllItems(res.data?.data || []);
+      } catch {
+        // ignore
+      }
+      await fetchAssetIn();
       await fetchAssetOut();
       await fetchAssetLedger();
       await fetchAssetItemSummary();
@@ -99,49 +113,181 @@ const AssetManagementApp = () => {
     return () => clearTimeout(timer);
   }, [itemsPage, search, categoryFilter]);
 
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      fetchAssetInPaginated(assetInPage, ITEMS_PER_PAGE, search);
-    }, 300);
-    return () => clearTimeout(timer);
-  }, [assetInPage, search]);
-
-  useEffect(() => {
-    setAssetOutPage(1);
-  }, [search]);
-  useEffect(() => {
-    setLedgerPage(1);
-  }, [ledgerItemId, search]);
-
-  /* stats - from backend global counts, don't change on pagination */
-  const activeCount = assetStats?.activeItems ?? assetItems.filter((i) => i.status !== "Inactive" && i.status !== "I").length;
-  const inactiveCount = assetStats?.inactiveItems ?? assetItems.filter((i) => i.status === "Inactive" || i.status === "I").length;
-
-  const filteredItems = assetItems;
-
-  const filteredLedger = useMemo(() => {
-    const q = search.toLowerCase();
-    return assetLedger.filter((e) => {
-      const matchItem =
-        ledgerItemId === "All" || String(e.item_id) === ledgerItemId;
-      const matchSearch =
-        !q ||
-        String(e.item_code || "")
-          .toLowerCase()
-          .includes(q) ||
-        String(e.item_name || "")
-          .toLowerCase()
-          .includes(q);
-      return matchItem && matchSearch;
-    });
-  }, [assetLedger, ledgerItemId, search]);
-
-  const filteredAssetIn = assetInRecords;
+  /* stats - from backend global counts */
+  const activeCount =
+    assetStats?.activeItems ??
+    assetItemSummary?.active_items ??
+    allItems.filter((i) => i.status !== "Inactive" && i.status !== "I").length;
+  const inactiveCount =
+    assetStats?.inactiveItems ??
+    (assetItemSummary
+      ? Math.max(0, assetItemSummary.total_items - assetItemSummary.active_items)
+      : null) ??
+    allItems.filter((i) => i.status === "Inactive" || i.status === "I").length;
 
   const categoryOptions = useMemo(
     () => buildCategoryOptions(categories),
     [categories],
   );
+
+  const categoryMap = useMemo(() => {
+    const map: Record<string, string> = {};
+    categories.forEach((c) => {
+      map[String(c.id)] = c.name;
+    });
+    return map;
+  }, [categories]);
+
+  const itemOptions = useMemo(() => {
+    const map = new Map<string, string>();
+    allItems.forEach((i) => {
+      if (i.id) map.set(String(i.id), `${i.code ? `[${i.code}] ` : ""}${i.name}`);
+    });
+    assetItems.forEach((i) => {
+      if (i.id && !map.has(String(i.id))) {
+        map.set(String(i.id), `${i.code ? `[${i.code}] ` : ""}${i.name}`);
+      }
+    });
+    assetLedger.forEach((l) => {
+      if (l.item_id && !map.has(String(l.item_id))) {
+        map.set(
+          String(l.item_id),
+          `${l.item_code ? `[${l.item_code}] ` : ""}${l.item_name || `Item #${l.item_id}`}`,
+        );
+      }
+    });
+    return Array.from(map.entries()).map(([value, label]) => ({ value, label }));
+  }, [allItems, assetItems, assetLedger]);
+
+  // 1. Filtered Items
+  const filteredItems = assetItems;
+
+  // 2. Filtered Asset In
+  const filteredAssetIn = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return assetInRecords.filter((row) => {
+      const matchCategory =
+        categoryFilter === "All" ||
+        String(row.category_id || "") === categoryFilter ||
+        (row.category_name &&
+          String(categoryMap[categoryFilter] || "")
+            .toLowerCase()
+            .includes(String(row.category_name).toLowerCase()));
+      const matchItem =
+        itemFilter === "All" ||
+        String(row.item_id || "") === itemFilter ||
+        String(row.item_name || "").toLowerCase() === itemFilter.toLowerCase();
+      const matchSearch =
+        !q ||
+        String(row.item_code || "").toLowerCase().includes(q) ||
+        String(row.item_name || "").toLowerCase().includes(q) ||
+        String(row.category_name || "").toLowerCase().includes(q) ||
+        String(row.vendor_donor_name || "").toLowerCase().includes(q) ||
+        String(row.invoice_no || "").toLowerCase().includes(q) ||
+        String(row.source || "").toLowerCase().includes(q) ||
+        String(row.remarks || "").toLowerCase().includes(q);
+      return matchCategory && matchItem && matchSearch;
+    });
+  }, [assetInRecords, search, categoryFilter, itemFilter, categoryMap]);
+
+  // 3. Filtered Asset Out
+  const filteredAssetOut = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return assetOutRecords.filter((row) => {
+      const matchItem =
+        itemFilter === "All" ||
+        String(row.item_id || "") === itemFilter ||
+        String(row.item_name || "").toLowerCase() === itemFilter.toLowerCase();
+      const matchSearch =
+        !q ||
+        String(row.item_code || "").toLowerCase().includes(q) ||
+        String(row.item_name || "").toLowerCase().includes(q) ||
+        String(row.issued_to || "").toLowerCase().includes(q) ||
+        String(row.purpose || "").toLowerCase().includes(q) ||
+        String(row.project_name || "").toLowerCase().includes(q) ||
+        String(row.remarks || "").toLowerCase().includes(q) ||
+        String(row.source || "").toLowerCase().includes(q);
+      return matchItem && matchSearch;
+    });
+  }, [assetOutRecords, search, itemFilter]);
+
+  // 4. Filtered Ledger
+  const filteredLedger = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return assetLedger.filter((row) => {
+      const matchTxnType =
+        ledgerTxnTypeFilter === "All" ||
+        String(row.txn_type || "").toUpperCase() ===
+          ledgerTxnTypeFilter.toUpperCase();
+      const matchItem =
+        itemFilter === "All" ||
+        String(row.item_id || "") === itemFilter ||
+        String(row.item_name || "").toLowerCase() === itemFilter.toLowerCase();
+      const matchSearch =
+        !q ||
+        String(row.item_code || "").toLowerCase().includes(q) ||
+        String(row.item_name || "").toLowerCase().includes(q) ||
+        String(row.remarks || "").toLowerCase().includes(q);
+      return matchTxnType && matchItem && matchSearch;
+    });
+  }, [assetLedger, search, itemFilter, ledgerTxnTypeFilter]);
+
+  // Dynamic Totals
+  const itemsTotalStockQty = useMemo(() => {
+    if (categoryFilter === "All" && !search.trim()) {
+      return (
+        assetStats?.totalQty ??
+        assetItemSummary?.total_current_qty ??
+        filteredItems.reduce((acc, it) => acc + Math.max(0, it.current_qty), 0)
+      );
+    }
+    return filteredItems.reduce(
+      (acc, it) => acc + Math.max(0, it.current_qty),
+      0,
+    );
+  }, [filteredItems, assetStats, assetItemSummary, categoryFilter, search]);
+
+  const assetInTotalQty = useMemo(
+    () => filteredAssetIn.reduce((acc, it) => acc + Number(it.qty || 0), 0),
+    [filteredAssetIn],
+  );
+
+  const assetOutTotalQty = useMemo(
+    () => filteredAssetOut.reduce((acc, it) => acc + Number(it.qty || 0), 0),
+    [filteredAssetOut],
+  );
+
+  const ledgerSummary = useMemo(() => {
+    let totalIn = 0;
+    let totalOut = 0;
+    filteredLedger.forEach((row) => {
+      const q = Number(row.qty || 0);
+      if (String(row.txn_type).toUpperCase() === "IN") totalIn += q;
+      else if (String(row.txn_type).toUpperCase() === "OUT") totalOut += q;
+    });
+    return {
+      totalIn,
+      totalOut,
+      netMoved: totalIn - totalOut,
+      count: filteredLedger.length,
+    };
+  }, [filteredLedger]);
+
+  // Paginated Rows
+  const assetInPagination = paginate(filteredAssetIn, assetInPage);
+  const assetOutPagination = paginate(filteredAssetOut, assetOutPage);
+  const ledgerPagination = paginate(filteredLedger, ledgerPage);
+
+  const handleResetFilters = () => {
+    setSearch("");
+    setCategoryFilter("All");
+    setItemFilter("All");
+    setLedgerTxnTypeFilter("All");
+    setItemsPage(1);
+    setAssetInPage(1);
+    setAssetOutPage(1);
+    setLedgerPage(1);
+  };
 
   const handleDeleteItem = async (item: AssetItem) => {
     const result = await showConfirmDialog(
@@ -153,6 +299,10 @@ const AssetManagementApp = () => {
     if (success) {
       handleSuccessResponse("Asset Item", "marked inactive", null);
       await fetchAssetItemSummary();
+      try {
+        const res = await API.get("/asset/items");
+        setAllItems(res.data?.data || []);
+      } catch {}
     }
   };
 
@@ -165,17 +315,24 @@ const AssetManagementApp = () => {
       />
 
       <div className="mt-6">
+        {/* Top Stat Cards */}
         <div className="grid lg:grid-cols-4 md:grid-cols-2 grid-cols-1 gap-6 mb-6">
           <StatCard
             label="Total Items"
-            value={assetStats?.totalItems ?? assetItemSummary?.total_items ?? assetItems.length}
+            value={
+              assetStats?.totalItems ??
+              assetItemSummary?.total_items ??
+              (allItems.length || assetItems.length)
+            }
             icon="mgc_box_3_line"
             bg="bg-primary/20 text-primary"
             iconColor="text-primary"
           />
           <StatCard
             label="Asset Quantity"
-            value={fmtNumber(assetStats?.totalQty ?? assetItemSummary?.total_current_qty ?? 0)}
+            value={fmtNumber(
+              assetStats?.totalQty ?? assetItemSummary?.total_current_qty ?? 0,
+            )}
             icon="mgc_inventory_line"
             bg="bg-success/20 text-success"
             iconColor="text-success"
@@ -196,61 +353,214 @@ const AssetManagementApp = () => {
           />
         </div>
 
-        <div className="card p-5 mb-4">
-          <div className="grid lg:grid-cols-4 md:grid-cols-2 grid-cols-1 gap-3">
-            <div className="relative lg:col-span-2">
+        {/* Unified Filter Card */}
+        <div className="card p-4 mb-4">
+          <div className="flex flex-wrap items-center gap-3">
+            {/* Search Input */}
+            <div className="relative flex-1 min-w-[200px]">
               <input
                 type="text"
                 value={search}
-                onChange={(e) => setSearch(e.target.value)}
+                onChange={(e) => {
+                  setSearch(e.target.value);
+                  setItemsPage(1);
+                  setAssetInPage(1);
+                  setAssetOutPage(1);
+                  setLedgerPage(1);
+                }}
                 className="form-input w-full pe-10 text-sm"
-                placeholder="Search by code, item, location..."
+                placeholder="Search by code, item, location, remarks..."
               />
               <span className="absolute inset-y-0 end-3 flex items-center text-slate-400">
                 <i className="mgc_search_line text-lg" />
               </span>
             </div>
-            {activeTab === "items" && (
-              <select
-                value={categoryFilter}
-                onChange={(e) => setCategoryFilter(e.target.value)}
-                className="form-select w-full text-sm"
-              >
-                {categoryOptions.map((opt) => (
-                  <option key={opt.value} value={opt.value}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
+
+            {/* Category Filter */}
+            {(activeTab === "items" || activeTab === "in") && (
+              <div className="w-full sm:w-56">
+                <select
+                  value={categoryFilter}
+                  onChange={(e) => {
+                    setCategoryFilter(e.target.value);
+                    setItemsPage(1);
+                    setAssetInPage(1);
+                  }}
+                  className="form-select text-sm w-full"
+                >
+                  {categoryOptions.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
             )}
+
+            {/* Item Filter (on in, out, ledger tabs) */}
+            {(activeTab === "in" ||
+              activeTab === "out" ||
+              activeTab === "ledger") && (
+              <div className="w-full sm:w-56">
+                <select
+                  value={itemFilter}
+                  onChange={(e) => {
+                    setItemFilter(e.target.value);
+                    setAssetInPage(1);
+                    setAssetOutPage(1);
+                    setLedgerPage(1);
+                  }}
+                  className="form-select text-sm w-full"
+                >
+                  <option value="All">All Items</option>
+                  {itemOptions.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            {/* Direction Filter (on Ledger tab) */}
             {activeTab === "ledger" && (
-              <select
-                value={ledgerItemId}
-                onChange={(e) => setLedgerItemId(e.target.value)}
-                className="form-select w-full text-sm"
-              >
-                <option value="All">All Items</option>
-                {assetItems.map((item) => (
-                  <option key={item.id} value={item.id}>
-                    {item.code} — {item.name}
-                  </option>
-                ))}
-              </select>
+              <div className="w-full sm:w-44">
+                <select
+                  value={ledgerTxnTypeFilter}
+                  onChange={(e) => {
+                    setLedgerTxnTypeFilter(
+                      e.target.value as "All" | "IN" | "OUT",
+                    );
+                    setLedgerPage(1);
+                  }}
+                  className="form-select text-sm w-full"
+                >
+                  <option value="All">All Directions</option>
+                  <option value="IN">IN (Incoming)</option>
+                  <option value="OUT">OUT (Outgoing)</option>
+                </select>
+              </div>
             )}
+
+            {/* Reset Button */}
             <button
               type="button"
-              onClick={() => {
-                setSearch("");
-                setCategoryFilter("All");
-                setLedgerItemId("All");
-              }}
-              className="btn bg-dark/20 text-sm font-medium text-slate-800 dark:text-slate-200 hover:text-white hover:bg-dark"
+              onClick={handleResetFilters}
+              className="btn bg-dark/20 text-sm font-medium text-slate-800 dark:text-slate-200 hover:text-white hover:bg-dark whitespace-nowrap"
             >
               Reset
             </button>
           </div>
+
+          {/* Dynamic Summary Strip */}
+          <div className="mt-3 pt-3 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3 text-xs">
+            <div className="flex flex-wrap items-center gap-4">
+              {activeTab === "items" && (
+                <>
+                  <span className="text-slate-500 dark:text-slate-400">
+                    Total Current Stock Quantity:{" "}
+                    <strong className="text-emerald-600 dark:text-emerald-400 text-sm font-bold">
+                      {fmtNumber(itemsTotalStockQty)}
+                    </strong>{" "}
+                    units
+                  </span>
+                  <span className="text-slate-300 dark:text-slate-700">|</span>
+                  <span className="text-slate-500 dark:text-slate-400">
+                    Total Unique Items:{" "}
+                    <span className="font-semibold text-slate-700 dark:text-slate-300">
+                      {assetItemsTotal || filteredItems.length}
+                    </span>
+                  </span>
+                  {categoryFilter !== "All" && (
+                    <>
+                      <span className="text-slate-300 dark:text-slate-700">
+                        |
+                      </span>
+                      <span className="text-slate-500 dark:text-slate-400">
+                        Category:{" "}
+                        <span className="font-semibold text-primary">
+                          {categoryMap[categoryFilter] || categoryFilter}
+                        </span>
+                      </span>
+                    </>
+                  )}
+                </>
+              )}
+
+              {activeTab === "in" && (
+                <>
+                  <span className="text-slate-500 dark:text-slate-400">
+                    Total Asset In Quantity:{" "}
+                    <strong className="text-emerald-600 dark:text-emerald-400 text-sm font-bold">
+                      +{fmtNumber(assetInTotalQty)}
+                    </strong>{" "}
+                    units
+                  </span>
+                  <span className="text-slate-300 dark:text-slate-700">|</span>
+                  <span className="text-slate-500 dark:text-slate-400">
+                    Total Receipts:{" "}
+                    <span className="font-semibold text-slate-700 dark:text-slate-300">
+                      {filteredAssetIn.length}
+                    </span>
+                  </span>
+                </>
+              )}
+
+              {activeTab === "out" && (
+                <>
+                  <span className="text-slate-500 dark:text-slate-400">
+                    Total Asset Out Quantity:{" "}
+                    <strong className="text-rose-600 dark:text-rose-400 text-sm font-bold">
+                      -{fmtNumber(assetOutTotalQty)}
+                    </strong>{" "}
+                    units
+                  </span>
+                  <span className="text-slate-300 dark:text-slate-700">|</span>
+                  <span className="text-slate-500 dark:text-slate-400">
+                    Total Issues:{" "}
+                    <span className="font-semibold text-slate-700 dark:text-slate-300">
+                      {filteredAssetOut.length}
+                    </span>
+                  </span>
+                </>
+              )}
+
+              {activeTab === "ledger" && (
+                <>
+                  <span className="text-slate-500 dark:text-slate-400">
+                    Total IN:{" "}
+                    <strong className="text-emerald-600 dark:text-emerald-400 text-sm font-bold">
+                      +{fmtNumber(ledgerSummary.totalIn)}
+                    </strong>
+                  </span>
+                  <span className="text-slate-300 dark:text-slate-700">|</span>
+                  <span className="text-slate-500 dark:text-slate-400">
+                    Total OUT:{" "}
+                    <strong className="text-rose-600 dark:text-rose-400 text-sm font-bold">
+                      -{fmtNumber(ledgerSummary.totalOut)}
+                    </strong>
+                  </span>
+                  <span className="text-slate-300 dark:text-slate-700">|</span>
+                  <span className="text-slate-500 dark:text-slate-400">
+                    Net Moved:{" "}
+                    <strong className="text-primary text-sm font-bold">
+                      {fmtNumber(ledgerSummary.netMoved)}
+                    </strong>
+                  </span>
+                  <span className="text-slate-300 dark:text-slate-700">|</span>
+                  <span className="text-slate-500 dark:text-slate-400">
+                    Total Transactions:{" "}
+                    <span className="font-semibold text-slate-700 dark:text-slate-300">
+                      {filteredLedger.length}
+                    </span>
+                  </span>
+                </>
+              )}
+            </div>
+          </div>
         </div>
 
+        {/* Tab Buttons */}
         <div className="card mb-4 p-5">
           <div className="flex flex-wrap items-center justify-between gap-4">
             <div className="flex flex-wrap gap-2">
@@ -259,7 +569,11 @@ const AssetManagementApp = () => {
                   key={key}
                   type="button"
                   onClick={() => setActiveTab(key)}
-                  className={`btn text-sm font-medium flex items-center gap-2 ${activeTab === key ? "bg-primary text-white" : "bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-300"}`}
+                  className={`btn text-sm font-medium flex items-center gap-2 ${
+                    activeTab === key
+                      ? "bg-primary text-white"
+                      : "bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-300"
+                  }`}
                 >
                   <i className={`${icon} text-base`} />
                   {label}
@@ -291,6 +605,7 @@ const AssetManagementApp = () => {
           </div>
         </div>
 
+        {/* Active Tab View */}
         {activeTab === "items" && (
           <>
             <ItemsTab
@@ -315,12 +630,12 @@ const AssetManagementApp = () => {
 
         {activeTab === "in" && (
           <>
-            <AssetInTab records={filteredAssetIn} />
+            <AssetInTab records={assetInPagination.rows} />
             <Pagination
               currentPage={assetInPage}
-              totalPages={Math.ceil(assetInTotal / ITEMS_PER_PAGE)}
-              startIndex={(assetInPage - 1) * ITEMS_PER_PAGE}
-              totalItems={assetInTotal}
+              totalPages={assetInPagination.totalPages}
+              startIndex={assetInPagination.startIndex}
+              totalItems={filteredAssetIn.length}
               itemsPerPage={ITEMS_PER_PAGE}
               onPageChange={setAssetInPage}
             />
@@ -330,11 +645,11 @@ const AssetManagementApp = () => {
         {activeTab === "out" && (
           <AssetOutTab
             loading={loading}
-            assetItems={assetItems}
-            assetOutRecords={assetOutRecords}
+            assetItems={allItems.length ? allItems : assetItems}
+            assetOutRecords={filteredAssetOut}
             assetOutPage={assetOutPage}
             setAssetOutPage={setAssetOutPage}
-            assetOutPagination={paginate(assetOutRecords, assetOutPage)}
+            assetOutPagination={assetOutPagination}
             showForm={showIssueForm}
             setShowForm={setShowIssueForm}
           />
@@ -343,14 +658,14 @@ const AssetManagementApp = () => {
         {activeTab === "ledger" && (
           <LedgerTab
             loading={loading}
-            assetItems={assetItems}
+            assetItems={allItems.length ? allItems : assetItems}
             assetLedger={assetLedger}
             filteredLedger={filteredLedger}
-            ledgerItemId={ledgerItemId}
-            setLedgerItemId={setLedgerItemId}
+            ledgerItemId={itemFilter}
+            setLedgerItemId={setItemFilter}
             ledgerPage={ledgerPage}
             setLedgerPage={setLedgerPage}
-            ledgerPagination={paginate(filteredLedger, ledgerPage)}
+            ledgerPagination={ledgerPagination}
           />
         )}
       </div>

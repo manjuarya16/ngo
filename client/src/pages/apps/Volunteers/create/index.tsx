@@ -452,19 +452,6 @@ const VolunteersCreate = () => {
     // Validate only registration tab fields — trigger manually
     const isValid = await trigger(registrationFields).catch(() => false);
     if (!isValid) {
-      setTimeout(() => {
-        const errorKeys = Object.keys(errors);
-        const firstKey = registrationFields.find((f) =>
-          errorKeys.includes(f as string),
-        );
-        if (firstKey) {
-          const el = document.querySelector(`[name="${firstKey}"]`);
-          if (el) {
-            el.scrollIntoView({ behavior: "smooth", block: "center" });
-            (el as HTMLElement).focus?.();
-          }
-        }
-      }, 50);
       return;
     }
 
@@ -521,10 +508,8 @@ const VolunteersCreate = () => {
       nda_confidentiality_signed: data.nda_confidentiality_signed,
       branch_id: data.branch_id ?? null,
       department_id: data.department_id ?? null,
-      coordinator_user_id:
-        data.coordinator_user_id && Number(data.coordinator_user_id) > 0
-          ? Number(data.coordinator_user_id)
-          : null,
+      joining_date: data.joining_date,
+      coordinator_user_id: data.coordinator_user_id ?? null,
       status: data.status,
       exit_reason: data.exit_reason,
       exit_date: data.exit_date,
@@ -545,12 +530,12 @@ const VolunteersCreate = () => {
       const policeFile = getFile((data as any).police_verification_file);
 
       if (!editId) {
-        if (!idProofFile) {
-          showInfoAlert("ID Proof Photo is required.");
+        if (!profileFile) {
+          showInfoAlert("Profile Photo is required.");
           return;
         }
-        if (!agreementDoc) {
-          showInfoAlert("Agreement Document is required.");
+        if (!idProofFile) {
+          showInfoAlert("ID Proof Photo is required.");
           return;
         }
       }
@@ -594,19 +579,6 @@ const VolunteersCreate = () => {
     // Validate only skills tab fields
     const isValid = await trigger(skillsFields).catch(() => false);
     if (!isValid) {
-      setTimeout(() => {
-        const errorKeys = Object.keys(errors);
-        const firstKey = skillsFields.find((f) =>
-          errorKeys.includes(f as string),
-        );
-        if (firstKey) {
-          const el = document.querySelector(`[name="${firstKey}"]`);
-          if (el) {
-            el.scrollIntoView({ behavior: "smooth", block: "center" });
-            (el as HTMLElement).focus?.();
-          }
-        }
-      }, 50);
       return;
     }
 
@@ -615,59 +587,10 @@ const VolunteersCreate = () => {
 
     const data = getValues();
     const payload: any = {
-      volunteer_code: data.volunteer_code,
-      volunteer_type: data.volunteer_type,
-      referral_source: data.referral_source,
+      // Required by backend validation
       first_name: data.first_name,
       last_name: data.last_name,
-      date_of_birth: data.date_of_birth,
-      id_number: data.id_number,
-      nationality: data.nationality,
-      mother_tongue: data.mother_tongue,
-      religion: data.religion,
-      gender: data.gender,
-      blood_group: data.blood_group,
-      languages_known: data.languages_known,
       mobile: data.mobile,
-      email: data.email,
-      whatsapp_number: data.whatsapp_number,
-      address: (data as any).address,
-      state_id: (data as any).state_id ?? null,
-      city_id: (data as any).city_id ?? null,
-      pincode: (data as any).pincode,
-      country: (data as any).country,
-      address_type: (data as any).address_type,
-      travel_radius_km: data.travel_radius_km ?? null,
-      occupation: data.occupation,
-      organisation_institution: data.organisation_institution,
-      highest_qualification: data.highest_qualification,
-      designation_year_of_study: data.designation_year_of_study,
-      years_of_experience: data.years_of_experience ?? null,
-      professional_licence_no: data.professional_licence_no,
-      any_professional_registration: data.any_professional_registration,
-      software_digital_tools: data.software_digital_tools,
-      has_own_vehicle: data.has_own_vehicle,
-      emergency_contact_name: data.emergency_contact_name,
-      emergency_contact_relation: data.emergency_contact_relation,
-      emergency_contact_phone: data.emergency_contact_phone,
-      agreement_signed: data.agreement_signed,
-      agreement_date: data.agreement_date,
-      police_verification: data.police_verification,
-      police_verification_date: data.police_verification_date,
-      photo_media_consent: data.photo_media_consent,
-      pocso_training: data.pocso_training,
-      nda_confidentiality_signed: data.nda_confidentiality_signed,
-      branch_id: data.branch_id ?? null,
-      department_id: data.department_id ?? null,
-      coordinator_user_id:
-        data.coordinator_user_id && Number(data.coordinator_user_id) > 0
-          ? Number(data.coordinator_user_id)
-          : null,
-      status: data.status,
-      exit_reason: data.exit_reason,
-      exit_date: data.exit_date,
-      coordinator_notes: data.coordinator_notes,
-      id_proof_type: data.id_proof_type,
       primary_skill_area: data.primary_skill_area,
       specific_skills: data.specific_skills,
       proficiency_level: data.proficiency_level,
@@ -707,165 +630,192 @@ const VolunteersCreate = () => {
         breadCrumbItems={["Apps", "Volunteers", pageTitle]}
       />
 
-      <div className="grid lg:grid-cols-4 gap-6">
-        <div className="col-span-1 flex flex-col gap-6">
-          <div className="card p-6">
-            <div className="rounded p-4">
-              <ImageUploader
-                accept="image/*"
-                maxSize={5}
-                centered={true}
-                previewSize={96}
-                label="Upload Profile"
-                required={false}
-                onImageUpload={async (file: File, preview: string) => {
-                  setProfileFile(file);
-                  if (preview) setProfilePreview(preview);
-                  const userId = selectedVolunteer?.user_id;
-                  if (!userId) return;
-                  try {
-                    await uploadProfileImage(file, userId);
-                  } catch (err) {
-                    console.error("Profile upload failed:", err);
-                  }
-                }}
-                preview={profilePreview}
-                onUpload={async () => {
-                  if (selectedVolunteer?.user_id) return;
-                  showInfoAlert(
-                    "Info",
-                    "Please save the user first to upload the profile image.",
-                  );
-                }}
-              />
+      <div className="space-y-6 pb-10">
+        {/* Integrated Profile Photo & Header Card */}
+        <div className="bg-white dark:bg-gray-800 rounded-xl border border-gray-200/80 dark:border-gray-700 shadow-sm p-6">
+          <div className="flex flex-col sm:flex-row items-center gap-5">
+            <div className="w-20 h-20 rounded-2xl bg-gray-50 dark:bg-gray-700/60 border border-gray-200 dark:border-gray-600 p-1 flex items-center justify-center shrink-0 overflow-hidden shadow-2xs">
+              {profilePreview ? (
+                <img
+                  src={profilePreview}
+                  alt="Profile"
+                  className="w-full h-full object-cover rounded-xl"
+                />
+              ) : (
+                <i className="mgc_user_heart_line text-4xl text-primary/70"></i>
+              )}
+            </div>
+            <div className="flex-1 text-center sm:text-left">
+              <h5 className="text-base font-bold text-gray-800 dark:text-gray-100">
+                {isEdit ? `${selectedVolunteer?.first_name || ""} ${selectedVolunteer?.last_name || ""}` : "New Volunteer Registration"}
+              </h5>
+              <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
+                {isEdit ? `Code: ${selectedVolunteer?.volunteer_code || "N/A"}` : "Fill in personal, contact, and skills details below"}
+              </p>
+              <div className="mt-2.5 flex items-center justify-center sm:justify-start gap-2">
+                <label className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-primary bg-primary/10 hover:bg-primary/20 rounded-lg cursor-pointer transition">
+                  <i className="mgc_upload_2_line text-sm"></i>
+                  <span>
+                    {profilePreview ? "Change Photo" : "Upload Photo"}
+                    {!isEdit && <span className="text-red-500 font-bold ml-1">*</span>}
+                  </span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    onChange={async (e) => {
+                      const file = e.target.files?.[0];
+                      if (!file) return;
+                      setProfileFile(file);
+                      const reader = new FileReader();
+                      reader.onload = () => setProfilePreview(reader.result as string);
+                      reader.readAsDataURL(file);
+
+                      const userId = selectedVolunteer?.user_id;
+                      if (!userId) return;
+                      try {
+                        await uploadProfileImage(file, userId);
+                      } catch (err) {
+                        console.error("Profile upload failed:", err);
+                      }
+                    }}
+                  />
+                </label>
+                {profilePreview && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setProfileFile(null);
+                      setProfilePreview("");
+                    }}
+                    className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-red-600 bg-red-50 hover:bg-red-100 dark:bg-red-950/30 dark:hover:bg-red-950/50 rounded-lg transition"
+                  >
+                    <i className="mgc_delete_2_line text-sm"></i>
+                    <span>Remove</span>
+                  </button>
+                )}
+              </div>
             </div>
           </div>
         </div>
 
-        <div className="lg:col-span-3">
-          <div className="card">
-            {/* ── Tab bar ── */}
-            <div className="px-6 pt-4 border-b border-gray-200 dark:border-gray-700">
-              <div className="flex gap-1">
-                {(["registration", "skills"] as const).map((tab) => (
-                  <button
-                    key={tab}
-                    type="button"
-                    disabled={tab === "skills" && !savedVolunteerId}
-                    className={`px-4 py-2.5 text-sm font-medium rounded-t-lg transition-colors ${activeTab === tab
-                        ? "bg-white dark:bg-gray-800 text-primary border-b-2 border-primary"
-                        : tab === "skills" && !savedVolunteerId
-                          ? "text-gray-300 dark:text-gray-600 cursor-not-allowed"
-                          : "text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200"
-                      }`}
-                    onClick={() =>
-                      !(tab === "skills" && !savedVolunteerId) &&
-                      setActiveTab(tab)
-                    }
-                  >
-                    {tab === "registration" ? (
-                      <>
-                        <i className="mgc_user_add_line me-1"></i> Registration
-                      </>
-                    ) : (
-                      <>
-                        <i className="mgc_puzzle_line me-1"></i> Skills &
-                        Availability
-                      </>
-                    )}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="p-6">
-              {/* No onSubmit — each tab button calls its own handler via onClick */}
-              <form noValidate>
-                {activeTab === "registration" && (
-                  <RegistrationTab
-                    volunteerMasters={volunteerMasters.filter((m) => m.is_active)}
-                    register={register}
-                    errors={errors}
-                    watch={watch}
-                    trigger={trigger}
-                    isEdit={isEdit}
-                    nextCode={nextCode || ""}
-                    volunteerCode={selectedVolunteer?.volunteer_code}
-                    stateId={stateId}
-                    states={states}
-                    cities={cities}
-                    watchCityId={watch("city_id" as any)}
-                    branchOptions={branchOptions}
-                    departmentOptions={departmentOptions}
-                    existingIdProof={selectedVolunteer?.id_proof_file ?? undefined}
-                    existingAgreement={selectedVolunteer?.agreement_document ?? undefined}
-                    existingPoliceVerification={selectedVolunteer?.police_verification_file ?? undefined}
-                    users={users}
-                    onStateChange={handleStateChange}
-                    onCityChange={handleCityChange}
-                    onNextTab={() => setActiveTab("skills")}
-                    onCancel={() => navigate("/apps/volunteers")}
-                  />
+        {/* Form Container Card */}
+        <div className="bg-white dark:bg-gray-800 rounded-xl border border-gray-200/80 dark:border-gray-700 shadow-sm overflow-hidden">
+          {/* Navigation Tabs */}
+          <div className="flex border-b border-gray-200/80 dark:border-gray-700 px-6 pt-3 bg-gray-50/50 dark:bg-gray-900/30">
+            {(["registration", "skills"] as const).map((tab) => (
+              <button
+                key={tab}
+                type="button"
+                disabled={tab === "skills" && !savedVolunteerId}
+                className={`flex items-center gap-2 px-5 py-3 text-sm font-semibold border-b-2 transition-all ${
+                  activeTab === tab
+                    ? "border-primary text-primary bg-white dark:bg-gray-800 rounded-t-xl shadow-2xs -mb-px"
+                    : tab === "skills" && !savedVolunteerId
+                      ? "border-transparent text-gray-400 dark:text-gray-600 cursor-not-allowed opacity-60"
+                      : "border-transparent text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white"
+                }`}
+                onClick={() =>
+                  !(tab === "skills" && !savedVolunteerId) && setActiveTab(tab)
+                }
+              >
+                {tab === "registration" ? (
+                  <>
+                    <i className="mgc_user_add_line text-base"></i>
+                    <span>1. Registration & Profile</span>
+                  </>
+                ) : (
+                  <>
+                    <i className="mgc_puzzle_line text-base"></i>
+                    <span>2. Skills & Availability</span>
+                  </>
                 )}
+              </button>
+            ))}
+          </div>
 
+          <div className="p-6">
+            <form noValidate>
+              {activeTab === "registration" && (
+                <RegistrationTab
+                  volunteerMasters={volunteerMasters.filter((m) => m.is_active)}
+                  register={register}
+                  errors={errors}
+                  trigger={trigger}
+                  isEdit={isEdit}
+                  nextCode={nextCode || ""}
+                  volunteerCode={selectedVolunteer?.volunteer_code}
+                  stateId={stateId}
+                  states={states}
+                  cities={cities}
+                  watchCityId={watch("city_id" as any)}
+                  watchIdProofType={watch("id_proof_type" as any)}
+                  branchOptions={branchOptions}
+                  departmentOptions={departmentOptions}
+                  existingIdProof={selectedVolunteer?.id_proof_file ?? undefined}
+                  existingAgreement={selectedVolunteer?.agreement_document ?? undefined}
+                  existingPoliceVerification={selectedVolunteer?.police_verification_file ?? undefined}
+                  users={users}
+                  onStateChange={handleStateChange}
+                  onCityChange={handleCityChange}
+                  onNextTab={() => setActiveTab("skills")}
+                  onCancel={() => navigate("/apps/volunteers")}
+                />
+              )}
+
+              {activeTab === "skills" && (
+                <SkillsTab
+                  volunteerMasters={volunteerMasters.filter((m) => m.is_active)}
+                  register={register}
+                  errors={errors}
+                />
+              )}
+
+              {/* Action Buttons Bar */}
+              <div className="flex items-center justify-end gap-3 mt-8 pt-5 border-t border-gray-100 dark:border-gray-700">
+                <button
+                  type="button"
+                  className="px-6 py-2.5 rounded-xl border border-gray-300 dark:border-gray-600 text-sm font-semibold text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-gray-700 transition shadow-2xs"
+                  onClick={() => navigate("/apps/volunteers")}
+                >
+                  Cancel
+                </button>
                 {activeTab === "skills" && (
-                  <SkillsTab
-                    volunteerMasters={volunteerMasters.filter((m) => m.is_active)}
-                    register={register}
-                    errors={errors}
-                    watch={watch}
-                  />
+                  <button
+                    type="button"
+                    className="px-5 py-2.5 rounded-xl text-sm font-semibold text-gray-700 dark:text-gray-200 bg-gray-100 dark:bg-gray-700 hover:bg-gray-200 transition shadow-2xs flex items-center gap-1.5"
+                    onClick={() => setActiveTab("registration")}
+                  >
+                    <i className="mgc_arrow_left_line text-base"></i>
+                    <span>Back to Registration</span>
+                  </button>
                 )}
-
-                {/* ── Form actions ── */}
-                <div className="flex justify-end gap-3 mt-6 pt-4 border-t border-gray-200 dark:border-gray-700">
-                  <button
-                    type="button"
-                    className="inline-flex items-center rounded-md bg-slate-200 dark:bg-slate-700 px-4 py-2 text-sm font-medium text-gray-800 dark:text-gray-200 hover:bg-slate-300"
-                    onClick={() => navigate("/apps/volunteers")}
-                  >
-                    Cancel
-                  </button>
-                  {activeTab === "skills" && (
-                    <button
-                      type="button"
-                      className="inline-flex items-center rounded-md bg-blue-50 dark:bg-blue-900/30 px-4 py-2 text-sm font-medium text-blue-600 dark:text-blue-300 hover:bg-blue-100"
-                      onClick={() => setActiveTab("registration")}
-                    >
-                      <i className="mgc_arrow_left_line me-1"></i>
-                      Back to Registration
-                    </button>
+                <button
+                  type="button"
+                  className="px-8 py-2.5 rounded-xl text-sm font-semibold text-white bg-primary hover:bg-primary/90 transition shadow-sm disabled:opacity-60 flex items-center gap-2"
+                  disabled={isSubmitting || loading}
+                  onClick={
+                    activeTab === "registration"
+                      ? handleSaveRegistration
+                      : handleSaveSkills
+                  }
+                >
+                  {(isSubmitting || loading) && (
+                    <div className="animate-spin rounded-full h-4 w-4 border-2 border-white border-t-transparent"></div>
                   )}
-                  <button
-                    type="button"
-                    className={`inline-flex items-center rounded-md border border-transparent px-4 py-2 text-sm font-medium text-white shadow-sm disabled:opacity-50 ${activeTab === "registration"
-                        ? "bg-blue-500 hover:bg-blue-600"
-                        : "bg-green-500 hover:bg-green-600"
-                      }`}
-                    disabled={isSubmitting || loading}
-                    onClick={
-                      activeTab === "registration"
-                        ? handleSaveRegistration
-                        : handleSaveSkills
-                    }
-                  >
-                    {(isSubmitting || loading) && (
-                      <i className="mgc_loading_4_line animate-spin me-1"></i>
-                    )}
-                    {activeTab === "registration" ? (
-                      <>
-                        Save & Next{" "}
-                        <i className="mgc_arrow_right_line ms-1"></i>
-                      </>
-                    ) : isEdit ? (
-                      "Save Changes"
-                    ) : (
-                      "Register Volunteer"
-                    )}
-                  </button>
-                </div>
-              </form>
-            </div>
+                  {activeTab === "registration" ? (
+                    <>
+                      <span>Save & Proceed</span>
+                      <i className="mgc_arrow_right_line text-base"></i>
+                    </>
+                  ) : isEdit ? (
+                    "Save Changes"
+                  ) : (
+                    "Register Volunteer"
+                  )}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       </div>

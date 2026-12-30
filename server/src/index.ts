@@ -7,6 +7,7 @@ import { connectRedis } from "@src/config/redis";
 import app from "@src/app";
 import pino from "pino";
 const logger = pino();
+// Project inventory updated
 const PORT = process.env.PORT || 5000;
 
 // Validate critical environment variables

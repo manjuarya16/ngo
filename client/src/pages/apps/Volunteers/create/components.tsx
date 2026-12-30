@@ -88,46 +88,21 @@ export const makeRenderSelect =
   (
     register: UseFormRegister<VolunteerFormData>,
     errors: FieldErrors<VolunteerFormData>,
-    watch?: any,
   ) =>
   (
     fieldName: keyof VolunteerFormData,
     options: readonly { label: string; value: string }[],
     opts?: { valueAsNumber?: boolean },
-  ) => {
-    const rawValue = watch ? watch(fieldName) : undefined;
-    const strVal =
-      rawValue !== undefined && rawValue !== null ? String(rawValue) : "";
-    const hasValue =
-      strVal.trim() !== "" && strVal !== "undefined" && strVal !== "null";
-
-    // Find if exact or case-insensitive match exists in options
-    const matchedOption = hasValue
-      ? options.find(
-          (o) =>
-            o.value === strVal ||
-            o.value.toLowerCase() === strVal.toLowerCase() ||
-            o.label.toLowerCase() === strVal.toLowerCase(),
-        )
-      : undefined;
-
-    const selectedValue = matchedOption ? matchedOption.value : strVal;
-
-    return (
-      <select
-        className={(errors as any)[fieldName] ? inputErrCls : inputCls}
-        value={selectedValue}
-        {...register(fieldName, opts)}
-      >
-        <option value="">— select —</option>
-        {hasValue && !matchedOption && (
-          <option value={strVal}>{strVal}</option>
-        )}
-        {options.map((o) => (
-          <option key={o.value} value={o.value}>
-            {o.label}
-          </option>
-        ))}
-      </select>
-    );
-  };
+  ) => (
+    <select
+      className={(errors as any)[fieldName] ? inputErrCls : inputCls}
+      {...register(fieldName, opts)}
+    >
+      <option value="">— select —</option>
+      {options.map((o) => (
+        <option key={o.value} value={o.value}>
+          {o.label}
+        </option>
+      ))}
+    </select>
+  );

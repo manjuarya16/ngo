@@ -10,6 +10,7 @@ interface PasswordInputProps {
   control?: Control<any>;
   register?: any;
   className?: string;
+  maxLength?: number;
 }
 
 /* Password Input */
@@ -21,6 +22,7 @@ const PasswordInput = ({
   control,
   register,
   className,
+  maxLength = 50,
 }: PasswordInputProps) => {
   const [showPassword, setShowPassword] = useState<boolean>(false);
 
@@ -32,6 +34,7 @@ const PasswordInput = ({
           placeholder={placeholder}
           name={name}
           id={name}
+          maxLength={maxLength}
           ref={(r: HTMLInputElement) => {
             if (refCallback) refCallback(r);
           }}
@@ -69,7 +72,7 @@ interface FormInputProps extends InputHTMLAttributes<HTMLInputElement> {
   placeholder?: string;
   register?: any;
   errors?: any;
-  control?: any;
+  control?: Control<any>;
   className?: string;
   labelClassName?: string;
   containerClass?: string;
@@ -127,6 +130,7 @@ const FormInput = ({
                   errors={errors}
                   register={register}
                   className={className}
+                  maxLength={otherProps.maxLength ?? 50}
                 />
               </div>
             </>

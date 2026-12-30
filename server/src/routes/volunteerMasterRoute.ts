@@ -9,6 +9,8 @@ const volunteerMasterRouter = Router();
 
 volunteerMasterRouter.get(
   "/master",
+  jwtAuth,
+  checkAuth,
   (req: Request, res: Response) => {
     volunteerMasterService.getAllVolunteerMaster(req, res);
   },

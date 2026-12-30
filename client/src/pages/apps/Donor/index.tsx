@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { PageBreadcrumb, Preloader } from "../../../components";
+import { PageBreadcrumb, PaginationControls, Preloader } from "../../../components";
 import { useDonationStore } from "@/store/donationStore";
 import {
   showConfirmDialog,
@@ -15,66 +15,42 @@ import {
   User,
   Search,
   X,
-  PlusCircle,
   Plus,
   Eye,
   Pencil,
   Trash2,
-  ChevronFirst,
-  ChevronLast,
-  ChevronLeft,
-  ChevronRight,
 } from "lucide-react";
-
-const isAnonymousDonor = (donor: {
-  donor_name?: string;
-  is_anonymous?: boolean;
-}) =>
-  Boolean(donor.is_anonymous) ||
-  donor.donor_name?.trim().toLowerCase() === "anonymous donor";
 
 /* ─────────── stats cards ─────────── */
 const StatCard = ({
   label,
   value,
   icon,
-  bg,
+  borderColor,
+  iconBg,
   iconColor,
 }: {
   label: string;
   value: string | number;
   icon: React.ReactNode;
-  bg: string;
+  borderColor: string;
+  iconBg: string;
   iconColor: string;
 }) => {
-  const borderMap: Record<string, string> = {
-    "bg-blue-100": "border-blue-500",
-    "bg-green-100": "border-green-500",
-    "bg-purple-100": "border-purple-500",
-    "bg-orange-100": "border-orange-500",
-  };
-  const bgMap: Record<string, string> = {
-    "bg-blue-100": "bg-blue-100 dark:bg-blue-900/50",
-    "bg-green-100": "bg-green-100 dark:bg-green-900/50",
-    "bg-purple-100": "bg-purple-100 dark:bg-purple-900/50",
-    "bg-orange-100": "bg-orange-100 dark:bg-orange-900/50",
-  };
   return (
-    <div
-      className={`card border-b-4 h-full ${borderMap[bg] || "border-gray-400"}`}
-    >
-      <div className="p-4 h-full flex flex-col justify-between">
+    <div className={`card border-b-4 ${borderColor} h-full`}>
+      <div className="p-5 h-full flex flex-col justify-between">
         <div className="flex items-center justify-between gap-2">
-          <div className="flex-1 min-w-0">
-            <p className="text-gray-500 text-xs dark:text-gray-400 mb-1 truncate">
+          <div>
+            <p className="text-gray-500 text-sm dark:text-gray-400 mb-1">
               {label}
             </p>
-            <h3 className="text-xl font-bold text-gray-800 dark:text-gray-100 leading-snug break-words">
+            <h3 className="text-3xl font-bold text-gray-800 dark:text-gray-100">
               {value}
             </h3>
           </div>
           <div
-            className={`w-10 h-10 shrink-0 rounded-xl flex items-center justify-center ${bgMap[bg] || bg}`}
+            className={`w-14 h-14 rounded-2xl inline-flex items-center justify-center ${iconBg}`}
           >
             <span className={iconColor}>{icon}</span>
           </div>
@@ -98,12 +74,11 @@ const ManageDonors = () => {
     fetchAllDropdowns,
   } = useDonationStore();
 
-  /* filters */
   const [search, setSearch] = useState("");
   const [filterType, setFilterType] = useState("All");
+  const [filterCategory, setFilterCategory] = useState("All");
   const [filterStatus, setFilterStatus] = useState("All");
 
-  /* pagination */
   const [currentPage, setCurrentPage] = useState(1);
   const [itemsPerPage] = useState(10);
   const { can_add, can_update, can_delete } = useModuleAccess("donor");
@@ -119,6 +94,7 @@ const ManageDonors = () => {
         limit: itemsPerPage,
         search,
         type: filterType,
+        category: filterCategory,
         status: filterStatus,
       });
     }, 500);
@@ -129,22 +105,26 @@ const ManageDonors = () => {
     itemsPerPage,
     search,
     filterType,
+    filterCategory,
     filterStatus,
   ]);
 
-  /* dropdown values */
   const donorTypeOpts = [
     "All",
     ...(dropdowns.donation_type || []).map((d) => d.value),
   ];
+  const donorCategoryOpts = [
+    "All",
+    "Existing Donor",
+    "New Donor",
+    "Walk-in Donor",
+  ];
   const donorStatusOpts = ["All", "Active", "Inactive", "Under Review"];
 
-  /* pagination */
   const totalPages = Math.ceil(donorsTotal / itemsPerPage);
   const startIdx = (currentPage - 1) * itemsPerPage;
   const paginated = donors || [];
 
-  /* stats - from backend global counts, don't change on pagination */
   const totalDonors = donorStats?.totalDonors ?? donorsTotal;
   const activeDonors = donorStats?.activeDonors ?? 0;
   const csrDonors = donorStats?.csrDonors ?? 0;
@@ -152,190 +132,200 @@ const ManageDonors = () => {
 
   const handleDelete = async (id: number) => {
     const result = await showConfirmDialog(
-      "Are you sure?",
-      "Deleting this donor will permanently remove their profile and all associated donations, payments, and pledges!",
+      "Delete Donor?",
+      "Are you sure you want to delete this donor? This action cannot be undone.",
     );
-    if (result.isConfirmed) {
-      try {
-        await deleteDonor(id);
-        handleSuccessResponse("Donor", "deleted", null);
-      } catch (error) {
-        handleErrorResponse("Donor", "delete", error);
-      }
+    if (!result.isConfirmed) return;
+    try {
+      await deleteDonor(id);
+      handleSuccessResponse("Donor", "deleted", null);
+      fetchDonorsPaginated({
+        page: currentPage,
+        limit: itemsPerPage,
+        search,
+        type: filterType,
+        category: filterCategory,
+        status: filterStatus,
+      });
+    } catch (err) {
+      handleErrorResponse("Donor", "delete", err);
     }
   };
 
-  const paginationPages = () => {
-    if (totalPages <= 7)
-      return Array.from({ length: totalPages }, (_, i) => i + 1);
-    if (currentPage <= 4) return [1, 2, 3, 4, 5, "...", totalPages];
-    if (currentPage >= totalPages - 3)
-      return [
-        1,
-        "...",
-        totalPages - 4,
-        totalPages - 3,
-        totalPages - 2,
-        totalPages - 1,
-        totalPages,
-      ];
-    return [
-      1,
-      "...",
-      currentPage - 1,
-      currentPage,
-      currentPage + 1,
-      "...",
-      totalPages,
-    ];
-  };
-
   return (
-    <div>
-      {/* ── STAT CARDS ── */}
-      <div className="grid lg:grid-cols-4 md:grid-cols-2 grid-cols-1 gap-4 mb-6 items-stretch">
+    <div className="space-y-6">
+      {/* ── STATS CARDS ── */}
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
         <StatCard
           label="Total Donors"
           value={totalDonors.toLocaleString()}
-          icon={<Users size={20} />}
-          bg="bg-blue-100"
-          iconColor="text-blue-600"
+          icon={<Users className="w-7 h-7" />}
+          borderColor="border-blue-500 dark:border-blue-400"
+          iconBg="bg-blue-100 dark:bg-blue-900/50"
+          iconColor="text-blue-600 dark:text-blue-400"
         />
         <StatCard
           label="Active Donors"
           value={activeDonors.toLocaleString()}
-          icon={<UserCheck size={20} />}
-          bg="bg-green-100"
-          iconColor="text-green-600"
+          icon={<UserCheck className="w-7 h-7" />}
+          borderColor="border-emerald-500 dark:border-emerald-400"
+          iconBg="bg-emerald-100 dark:bg-emerald-900/50"
+          iconColor="text-emerald-600 dark:text-emerald-400"
         />
         <StatCard
           label="CSR Corporate Donors"
           value={csrDonors.toLocaleString()}
-          icon={<Building2 size={20} />}
-          bg="bg-purple-100"
-          iconColor="text-purple-600"
+          icon={<Building2 className="w-7 h-7" />}
+          borderColor="border-purple-500 dark:border-purple-400"
+          iconBg="bg-purple-100 dark:bg-purple-900/50"
+          iconColor="text-purple-600 dark:text-purple-400"
         />
         <StatCard
           label="Individual Donors"
           value={individualDonors.toLocaleString()}
-          icon={<User size={20} />}
-          bg="bg-orange-100"
-          iconColor="text-orange-600"
+          icon={<User className="w-7 h-7" />}
+          borderColor="border-amber-500 dark:border-amber-400"
+          iconBg="bg-amber-100 dark:bg-amber-900/50"
+          iconColor="text-amber-600 dark:text-amber-400"
         />
-      </div>
-
-      {/* ── FILTER CARD ── */}
-      <div className="card p-5 mb-4">
-        <div className="flex flex-wrap items-center gap-3">
-          {/* Search */}
-          <div className="relative">
-            <input
-              id="donor-search"
-              type="text"
-              value={search}
-              onChange={(e) => {
-                setSearch(e.target.value);
-                setCurrentPage(1);
-              }}
-              placeholder="Code / Name / Email / Mobile"
-              className="form-input w-full pe-10 text-sm placeholder:transition-opacity focus:placeholder:opacity-40"
-            />
-            {search ? (
-              <button
-                onClick={() => {
-                  setSearch("");
-                  setCurrentPage(1);
-                }}
-                className="absolute inset-y-0 end-3 flex items-center text-slate-400 hover:text-slate-600"
-              >
-                <X size={16} />
-              </button>
-            ) : (
-              <span className="absolute inset-y-0 end-3 flex items-center text-slate-400 pointer-events-none">
-                <Search size={16} />
-              </span>
-            )}
-          </div>
-
-          {/* Donor Type */}
-          <select
-            id="filter-type"
-            value={filterType}
-            onChange={(e) => {
-              setFilterType(e.target.value);
-              setCurrentPage(1);
-            }}
-            className="form-select text-sm w-[190px]"
-          >
-            {donorTypeOpts.map((v) => (
-              <option key={String(v)} value={String(v)}>
-                {v === "All" ? "All Donor Types" : String(v)}
-              </option>
-            ))}
-          </select>
-
-          {/* Status */}
-          <select
-            id="filter-status"
-            value={filterStatus}
-            onChange={(e) => {
-              setFilterStatus(e.target.value);
-              setCurrentPage(1);
-            }}
-            className="form-select text-sm w-[190px]"
-          >
-            {donorStatusOpts.map((v) => (
-              <option key={String(v)} value={String(v)}>
-                {v === "All" ? "All Status" : String(v)}
-              </option>
-            ))}
-          </select>
-
-          {/* Reset Button */}
-          <button
-            type="button"
-            onClick={() => {
-              setSearch("");
-              setFilterType("All");
-              setFilterStatus("All");
-              setCurrentPage(1);
-            }}
-            className="btn bg-dark/25 text-sm font-medium text-slate-900 dark:text-slate-200/70 hover:text-white hover:bg-dark/90 w-[100px]"
-          >
-            Reset
-          </button>
-        </div>
       </div>
 
       {/* ── TABLE CARD ── */}
       <div className="card">
-        {/* actions bar */}
-        <div className="flex flex-wrap items-center justify-between gap-3 p-5 border-b dark:border-gray-700">
-          <div className="flex flex-wrap gap-2">
-            {can_add && (
+        {/* Toolbar */}
+        <div className="p-5 border-b border-gray-200 dark:border-gray-700">
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div>
+              {can_add && (
+                <button
+                  id="add-donor-btn"
+                  onClick={() => navigate("/apps/donor/create")}
+                  className="btn btn-primary"
+                >
+                  <i className="mgc_add_line text-base" />
+                  <span>Add Donor</span>
+                </button>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-3 flex-1 justify-end">
+              <div className="relative min-w-[200px] max-w-xs">
+                <i className="mgc_search_line absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 text-sm pointer-events-none" />
+                <input
+                  id="donor-search"
+                  type="text"
+                  value={search}
+                  onChange={(e) => {
+                    setSearch(e.target.value);
+                    setCurrentPage(1);
+                  }}
+                  placeholder="Code, name, email, phone..."
+                  className="form-input pl-9 pr-8 text-xs h-9 w-full rounded-lg"
+                />
+                {search && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSearch("");
+                      setCurrentPage(1);
+                    }}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 text-xs"
+                  >
+                    <i className="mgc_close_line" />
+                  </button>
+                )}
+              </div>
+
+              {/* Donor Type */}
+              <div className="relative min-w-[140px]">
+                <select
+                  id="filter-type"
+                  value={filterType}
+                  onChange={(e) => {
+                    setFilterType(e.target.value);
+                    setCurrentPage(1);
+                  }}
+                  className="form-select text-xs h-9 w-full rounded-lg"
+                >
+                  {donorTypeOpts.map((v) => (
+                    <option key={String(v)} value={String(v)}>
+                      {v === "All" ? "All Types" : String(v)}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {/* Donor Category */}
+              <div className="relative min-w-[140px]">
+                <select
+                  id="filter-category"
+                  value={filterCategory}
+                  onChange={(e) => {
+                    setFilterCategory(e.target.value);
+                    setCurrentPage(1);
+                  }}
+                  className="form-select text-xs h-9 w-full rounded-lg"
+                >
+                  {donorCategoryOpts.map((v) => (
+                    <option key={String(v)} value={String(v)}>
+                      {v === "All" ? "All Categories" : String(v)}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {/* Status */}
+              <div className="relative min-w-[130px]">
+                <select
+                  id="filter-status"
+                  value={filterStatus}
+                  onChange={(e) => {
+                    setFilterStatus(e.target.value);
+                    setCurrentPage(1);
+                  }}
+                  className="form-select text-xs h-9 w-full rounded-lg"
+                >
+                  {donorStatusOpts.map((v) => (
+                    <option key={String(v)} value={String(v)}>
+                      {v === "All" ? "All Status" : String(v)}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {/* Reset Button */}
               <button
-                id="add-donor-btn"
-                onClick={() => navigate("/apps/donor/create")}
-                className="btn bg-blue-600 text-white"
+                type="button"
+                onClick={() => {
+                  setSearch("");
+                  setFilterType("All");
+                  setFilterCategory("All");
+                  setFilterStatus("All");
+                  setCurrentPage(1);
+                }}
+                className="btn btn-sm btn-light"
               >
-                <PlusCircle size={16} /> &nbsp;
-                Add Donor
+                <i className="mgc_refresh_line text-xs" />
+                <span>Reset</span>
               </button>
-            )}
+            </div>
           </div>
         </div>
 
         {/* table */}
         {loading ? (
           <div className="flex justify-center items-center p-12">
-            <Preloader />
+            <div className="flex flex-col items-center gap-2 text-gray-400">
+              <div className="animate-spin rounded-full h-7 w-7 border-2 border-primary border-t-transparent" />
+              <span className="text-xs font-medium">Loading donors...</span>
+            </div>
           </div>
         ) : (
           <>
             {/* ── MOBILE CARD VIEW ── */}
             <div className="md:hidden divide-y divide-gray-100 dark:divide-gray-700">
               {paginated.length > 0 ? (
-                paginated.map((d: any, idx: number) => (
+                paginated.map((d: any) => (
                   <div key={d.id} className="p-4">
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
@@ -388,45 +378,27 @@ const ManageDonors = () => {
                     </div>
 
                     <div className="mt-3 flex items-center gap-1.5">
-                      {can_add && (
-                        <button
-                          onClick={() =>
-                            navigate("/apps/donations/create", {
-                              state: {
-                                donorId: d.id,
-                                donorName: d.donor_name,
-                                organization: d.organization || "",
-                              },
-                            })
-                          }
-                          className="inline-flex items-center gap-1 px-2 py-1 text-xs font-semibold rounded-md bg-purple-50 text-purple-700 border border-purple-200 hover:bg-purple-100"
-                          title="Add Donation"
-                        >
-                          <Plus size={14} />
-                          Donation
-                        </button>
-                      )}
                       <button
                         onClick={() => navigate(`/apps/donor/detail/${d.id}`)}
                         title="View Details"
-                        className="p-1.5 rounded-lg text-blue-500 hover:bg-blue-50 dark:hover:bg-blue-900/30"
+                        className="p-1.5 rounded-lg text-gray-400 hover:text-primary hover:bg-gray-100 dark:hover:bg-gray-700"
                       >
                         <Eye size={15} />
                       </button>
-                      {can_update && !isAnonymousDonor(d) && (
+                      {can_update && (
                         <button
                           onClick={() => navigate(`/apps/donor/edit/${d.id}`)}
                           title="Edit Donor"
-                          className="p-1.5 rounded-lg text-amber-500 hover:bg-amber-50 dark:hover:bg-amber-900/30"
+                          className="p-1.5 rounded-lg text-gray-400 hover:text-amber-600 hover:bg-gray-100 dark:hover:bg-gray-700"
                         >
                           <Pencil size={15} />
                         </button>
                       )}
-                      {can_delete && !isAnonymousDonor(d) && (
+                      {can_delete && (
                         <button
                           onClick={() => handleDelete(d.id)}
                           title="Delete Donor"
-                          className="p-1.5 rounded-lg text-red-500 hover:bg-red-50 dark:hover:bg-red-900/30"
+                          className="p-1.5 rounded-lg text-gray-400 hover:text-red-600 hover:bg-gray-100 dark:hover:bg-gray-700"
                         >
                           <Trash2 size={15} />
                         </button>
@@ -444,109 +416,94 @@ const ManageDonors = () => {
 
             {/* ── DESKTOP TABLE VIEW ── */}
             <div className="hidden md:block relative overflow-x-auto">
-              <table className="w-full table-fixed divide-y divide-gray-200 dark:divide-gray-700 text-sm">
-                <colgroup>
-                  <col style={{ width: "4%" }} />
-                  <col style={{ width: "9%" }} />
-                  <col style={{ width: "18%" }} />
-                  <col style={{ width: "18%" }} />
-                  <col style={{ width: "11%" }} />
-                  <col style={{ width: "10%" }} />
-                  <col style={{ width: "10%" }} />
-                  <col style={{ width: "9%" }} />
-                  <col style={{ width: "11%" }} />
-                </colgroup>
-                <thead className="bg-gray-50 dark:bg-gray-800">
+              <table className="w-full text-left text-sm">
+                <thead className="bg-gray-50/75 dark:bg-gray-900/50 border-b border-gray-200/80 dark:border-gray-700">
                   <tr>
-                    <th className="px-3 py-3 text-left text-xs font-semibold text-gray-600 dark:text-gray-300 uppercase tracking-wider w-10">
+                    <th className="py-3.5 ps-6 pe-3 text-xs font-semibold uppercase tracking-wider text-gray-500 dark:text-gray-400 w-12">
                       #
                     </th>
-                    <th className="px-3 py-3 text-left text-xs font-semibold text-gray-600 dark:text-gray-300 uppercase tracking-wider w-24">
+                    <th className="px-4 py-3.5 text-xs font-semibold uppercase tracking-wider text-gray-500 dark:text-gray-400">
                       Code
                     </th>
-                    <th className="px-3 py-3 text-left text-xs font-semibold text-gray-600 dark:text-gray-300 uppercase tracking-wider">
+                    <th className="px-4 py-3.5 text-xs font-semibold uppercase tracking-wider text-gray-500 dark:text-gray-400">
                       Donor Name
                     </th>
-                    <th className="px-3 py-3 text-left text-xs font-semibold text-gray-600 dark:text-gray-300 uppercase tracking-wider">
+                    <th className="px-4 py-3.5 text-xs font-semibold uppercase tracking-wider text-gray-500 dark:text-gray-400">
                       Email
                     </th>
-                    <th className="px-3 py-3 text-left text-xs font-semibold text-gray-600 dark:text-gray-300 uppercase tracking-wider w-28">
+                    <th className="px-4 py-3.5 text-xs font-semibold uppercase tracking-wider text-gray-500 dark:text-gray-400">
                       Mobile
                     </th>
-                    <th className="px-3 py-3 text-left text-xs font-semibold text-gray-600 dark:text-gray-300 uppercase tracking-wider w-28">
+                    <th className="px-4 py-3.5 text-xs font-semibold uppercase tracking-wider text-gray-500 dark:text-gray-400">
                       Type
                     </th>
-                    <th className="px-3 py-3 text-left text-xs font-semibold text-gray-600 dark:text-gray-300 uppercase tracking-wider w-28">
+                    <th className="px-4 py-3.5 text-xs font-semibold uppercase tracking-wider text-gray-500 dark:text-gray-400">
                       Category
                     </th>
-                    <th className="px-3 py-3 text-center text-xs font-semibold text-gray-600 dark:text-gray-300 uppercase tracking-wider w-24">
+                    <th className="px-4 py-3.5 text-xs font-semibold uppercase tracking-wider text-gray-500 dark:text-gray-400">
                       Status
                     </th>
-                    <th className="px-3 py-3 text-center text-xs font-semibold text-gray-600 dark:text-gray-300 uppercase tracking-wider w-28">
-                      Action
+                    <th className="px-6 py-3.5 text-right text-xs font-semibold uppercase tracking-wider text-gray-500 dark:text-gray-400">
+                      Actions
                     </th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-gray-100 dark:divide-gray-700 bg-white dark:bg-gray-900">
+                <tbody className="divide-y divide-gray-100 dark:divide-gray-700/60">
                   {paginated.length > 0 ? (
                     paginated.map((d: any, idx: number) => (
                       <tr
                         key={d.id}
-                        className="hover:bg-gray-50 dark:hover:bg-gray-800 transition-colors"
+                        className="hover:bg-gray-50/60 dark:hover:bg-gray-700/30 transition-colors"
                       >
-                        <td className="px-3 py-3 text-gray-500 dark:text-gray-400">
+                        <td className="py-3.5 ps-6 pe-3 font-medium text-xs text-gray-400">
                           {startIdx + idx + 1}
                         </td>
-                        <td className="px-3 py-3 font-semibold text-primary">
+                        <td className="px-4 py-3.5">
                           <button
-                            onClick={() =>
-                              navigate(`/apps/donor/detail/${d.id}`)
-                            }
-                            className="hover:underline text-left"
+                            type="button"
+                            onClick={() => navigate(`/apps/donor/detail/${d.id}`)}
+                            className="font-mono text-xs font-medium px-2 py-0.5 rounded bg-gray-100 dark:bg-gray-700 text-primary hover:underline"
                           >
                             {d.donor_code || "—"}
                           </button>
                         </td>
-                        <td className="px-3 py-3 text-gray-800 dark:text-gray-200 font-medium">
-                          <span className="block truncate" title={d.donor_name}>
-                            {d.donor_name || "—"}
-                          </span>
+                        <td className="px-4 py-3.5 font-medium text-gray-900 dark:text-gray-100">
+                          {d.donor_name || "—"}
                         </td>
-                        <td className="px-3 py-3 text-gray-600 dark:text-gray-400">
-                          <span className="block truncate" title={d.email}>
-                            {d.email || "—"}
-                          </span>
+                        <td className="px-4 py-3.5 text-xs text-gray-500 dark:text-gray-400">
+                          {d.email || "—"}
                         </td>
-                        <td className="px-3 py-3 text-gray-600 dark:text-gray-400">
+                        <td className="px-4 py-3.5 text-xs text-gray-500 dark:text-gray-400 font-mono">
                           {d.mobile || "—"}
                         </td>
-                        <td className="px-3 py-3">
+                        <td className="px-4 py-3.5 text-xs">
                           {d.donor_type ? (
-                            <span className="inline-block px-2 py-0.5 rounded-full text-xs font-medium bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-400">
+                            <span className="px-2 py-0.5 rounded-full text-xs font-medium bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-400">
                               {d.donor_type}
                             </span>
                           ) : (
                             "—"
                           )}
                         </td>
-                        <td className="px-3 py-3 text-gray-600 dark:text-gray-400">
+                        <td className="px-4 py-3.5 text-xs text-gray-600 dark:text-gray-400">
                           {d.donor_category || "—"}
                         </td>
-                        <td className="px-3 py-3 text-center">
+                        <td className="px-4 py-3.5 text-xs">
                           <span
-                            className={`inline-block px-2 py-0.5 rounded-full text-xs font-medium ${
+                            className={`inline-block px-2.5 py-0.5 rounded-full text-xs font-medium ${
                               String(d.status).toLowerCase() === "active"
-                                ? "bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400"
-                                : "bg-yellow-100 text-yellow-700 dark:bg-yellow-900/30 dark:text-yellow-400"
+                                ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-900/30 dark:text-emerald-300"
+                                : "bg-amber-100 text-amber-800 dark:bg-amber-900/30 dark:text-amber-300"
                             }`}
                           >
                             {d.status || "—"}
                           </span>
                         </td>
-                        <td className="px-3 py-3">
-                          <div className="flex items-center justify-center gap-1">
+                        <td className="px-6 py-3.5 text-right">
+                          <div className="flex items-center justify-end gap-1">
                             {can_add && (
                               <button
+                                type="button"
                                 onClick={() =>
                                   navigate("/apps/donations/create", {
                                     state: {
@@ -556,37 +513,40 @@ const ManageDonors = () => {
                                     },
                                   })
                                 }
-                                className="inline-flex items-center gap-1 px-2 py-1 text-xs font-semibold rounded-md bg-purple-50 text-purple-700 border border-purple-200 hover:bg-purple-100 hover:border-purple-300 transition-all"
+                                className="p-1.5 rounded-lg text-gray-400 hover:text-purple-600 hover:bg-gray-100 dark:hover:bg-gray-700 transition"
                                 title="Add Donation"
                               >
-                                <Plus size={14} />
+                                <Plus size={15} />
                               </button>
                             )}
                             <button
+                              type="button"
                               onClick={() =>
                                 navigate(`/apps/donor/detail/${d.id}`)
                               }
                               title="View Details"
-                              className="p-1.5 rounded-lg text-blue-500 hover:bg-blue-50 dark:hover:bg-blue-900/30 transition-colors"
+                              className="p-1.5 rounded-lg text-gray-400 hover:text-primary hover:bg-gray-100 dark:hover:bg-gray-700 transition"
                             >
                               <Eye size={15} />
                             </button>
-                            {can_update && !isAnonymousDonor(d) && (
+                            {can_update && (
                               <button
+                                type="button"
                                 onClick={() =>
                                   navigate(`/apps/donor/edit/${d.id}`)
                                 }
                                 title="Edit Donor"
-                                className="p-1.5 rounded-lg text-amber-500 hover:bg-amber-50 dark:hover:bg-amber-900/30 transition-colors"
+                                className="p-1.5 rounded-lg text-gray-400 hover:text-amber-600 hover:bg-gray-100 dark:hover:bg-gray-700 transition"
                               >
                                 <Pencil size={15} />
                               </button>
                             )}
-                            {can_delete && !isAnonymousDonor(d) && (
+                            {can_delete && (
                               <button
+                                type="button"
                                 onClick={() => handleDelete(d.id)}
                                 title="Delete Donor"
-                                className="p-1.5 rounded-lg text-red-500 hover:bg-red-50 dark:hover:bg-red-900/30 transition-colors"
+                                className="p-1.5 rounded-lg text-gray-400 hover:text-red-600 hover:bg-gray-100 dark:hover:bg-gray-700 transition"
                               >
                                 <Trash2 size={15} />
                               </button>
@@ -612,73 +572,14 @@ const ManageDonors = () => {
 
             {/* pagination */}
             {donorsTotal > 0 && (
-              <div className="flex flex-col sm:flex-row items-center justify-between gap-4 py-4 px-6 bg-gray-50 dark:bg-gray-800 border-t border-gray-200 dark:border-gray-700 rounded-b-xl">
-                <p className="text-sm text-gray-500 dark:text-gray-400">
-                  Showing{" "}
-                  <span className="font-medium text-gray-900 dark:text-gray-100">
-                    {donorsTotal === 0 ? 0 : startIdx + 1}
-                  </span>{" "}
-                  to{" "}
-                  <span className="font-medium text-gray-900 dark:text-gray-100">
-                    {Math.min(startIdx + itemsPerPage, donorsTotal)}
-                  </span>{" "}
-                  of{" "}
-                  <span className="font-medium text-gray-900 dark:text-gray-100">
-                    {donorsTotal}
-                  </span>{" "}
-                  results
-                </p>
-                <div className="flex items-center gap-1">
-                  <button
-                    onClick={() => setCurrentPage(1)}
-                    disabled={currentPage === 1}
-                    className="btn btn-sm px-2 disabled:opacity-40"
-                  >
-                    <i className="mgc_arrow_left_double_line" />
-                  </button>
-                  <button
-                    onClick={() => setCurrentPage(Math.max(1, currentPage - 1))}
-                    disabled={currentPage === 1}
-                    className="btn btn-sm px-2 disabled:opacity-40"
-                  >
-                    <i className="mgc_arrow_left_line" />
-                  </button>
-                  {paginationPages().map((p, i) =>
-                    p === "..." ? (
-                      <span
-                        key={`ellipsis-${i}`}
-                        className="px-2 text-gray-400"
-                      >
-                        …
-                      </span>
-                    ) : (
-                      <button
-                        key={`page-${p}`}
-                        onClick={() => setCurrentPage(Number(p))}
-                        className={`btn btn-sm px-3 ${currentPage === p ? "bg-primary text-white" : "bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-300"}`}
-                      >
-                        {p}
-                      </button>
-                    ),
-                  )}
-                  <button
-                    onClick={() =>
-                      setCurrentPage(Math.min(totalPages, currentPage + 1))
-                    }
-                    disabled={currentPage === totalPages || totalPages === 0}
-                    className="btn btn-sm px-2 disabled:opacity-40"
-                  >
-                    <i className="mgc_arrow_right_line" />
-                  </button>
-                  <button
-                    onClick={() => setCurrentPage(totalPages)}
-                    disabled={currentPage === totalPages || totalPages === 0}
-                    className="btn btn-sm px-2 disabled:opacity-40"
-                  >
-                    <i className="mgc_arrow_right_double_line" />
-                  </button>
-                </div>
-              </div>
+              <PaginationControls
+                currentPage={currentPage}
+                totalPages={totalPages}
+                startIndex={startIdx}
+                totalItems={donorsTotal}
+                itemsPerPage={itemsPerPage}
+                onPageChange={setCurrentPage}
+              />
             )}
           </>
         )}

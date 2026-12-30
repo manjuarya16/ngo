@@ -428,6 +428,14 @@ const ProjectsDetail = () => {
                               </p>
                             )}
                             <div className="flex flex-wrap gap-2 mt-2">
+                              <span className={`inline-flex items-center gap-1 text-xs font-semibold px-2.5 py-0.5 rounded-full ${
+                                expense.fund_source === "General Fund"
+                                  ? "bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800"
+                                  : "bg-purple-50 text-purple-700 border border-purple-200 dark:bg-purple-950/40 dark:text-purple-300 dark:border-purple-800"
+                              }`}>
+                                <i className={`text-xs ${expense.fund_source === "General Fund" ? "mgc_bank_card_line" : "mgc_projector_2_line"}`} />
+                                {expense.fund_source || "Project Reserved Fund"}
+                              </span>
                               {expense.payment_mode && (
                                 <span className={`inline-flex items-center gap-1 text-xs font-medium px-2 py-0.5 rounded-full ${
                                   expense.payment_mode === "Stock"
@@ -468,7 +476,7 @@ const ProjectsDetail = () => {
                           {expense.invoice_no && (
                             <div>
                               <p className="text-xs text-slate-400 dark:text-slate-500 uppercase tracking-wide mb-0.5 flex items-center gap-1">
-                                <i className="mgc_receipt_line" /> Invoice No.
+                                <i className="mgc_bill_line" /> Invoice No.
                               </p>
                               <p className="text-sm font-medium text-slate-700 dark:text-slate-200">{expense.invoice_no}</p>
                             </div>

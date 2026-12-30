@@ -50,8 +50,14 @@ const openFileInNewTab = (filePath: string, fileName: string) => {
 
 const isImageFile = (fileName?: string, fileUrl?: string) => {
   if (fileUrl && /^data:image\//i.test(fileUrl)) return true;
-  if (fileName) return /\.(jpg|jpeg|png|gif|webp)$/i.test(fileName);
+  if (fileName) return /\.(jpg|jpeg|png|gif|webp|svg)$/i.test(fileName);
   return false;
+};
+
+const formatFileSize = (bytes?: number | null) => {
+  if (!bytes || bytes <= 0) return "—";
+  if (bytes >= 1048576) return `${(bytes / 1048576).toFixed(2)} MB`;
+  return `${(bytes / 1024).toFixed(1)} KB`;
 };
 
 export default function BeneficiaryDetail() {
@@ -64,6 +70,7 @@ export default function BeneficiaryDetail() {
   const [entityTypes, setEntityTypes] = useState<DropdownOption[]>([]);
   const [orgTypes, setOrgTypes] = useState<DropdownOption[]>([]);
   const [occupations, setOccupations] = useState<DropdownOption[]>([]);
+  const [genders, setGenders] = useState<DropdownOption[]>([]);
 
   useEffect(() => {
     dropdownService.getDropdownsByCategory("Entity Type").then(setEntityTypes);
@@ -73,6 +80,9 @@ export default function BeneficiaryDetail() {
     dropdownService
       .getDropdownsByCategory("Occupation Status")
       .then(setOccupations);
+    dropdownService
+      .getDropdownsByCategory("Gender")
+      .then(setGenders);
   }, []);
 
   const isOrg = beneficiary
@@ -201,7 +211,6 @@ export default function BeneficiaryDetail() {
               Array.isArray(enrollments) ? enrollments : [],
             );
           } catch (err) {
-            // non-fatal
             console.warn("Failed to load program enrollments", err);
           }
         } catch (error) {
@@ -253,7 +262,7 @@ export default function BeneficiaryDetail() {
         />
         <div className="flex justify-center items-center h-96">
           <div className="text-center">
-            <i className="mgc_loading_line text-4xl animate-spin mb-2"></i>
+            <i className="mgc_loading_line text-4xl animate-spin mb-2 text-primary"></i>
             <p className="text-gray-500">Loading beneficiary details...</p>
           </div>
         </div>
@@ -283,7 +292,8 @@ export default function BeneficiaryDetail() {
   }
 
   const fullName =
-    `${beneficiary.first_name} ${beneficiary.middle_name || ""} ${beneficiary.last_name}`.trim();
+    `${beneficiary.first_name || ""} ${beneficiary.middle_name || ""} ${beneficiary.last_name || ""}`.trim() ||
+    "Beneficiary Details";
 
   const isEmptyValue = (value: any) =>
     value === null || value === undefined || value === "";
@@ -292,9 +302,15 @@ export default function BeneficiaryDetail() {
     key.replace(/_/g, " ").replace(/\b\w/g, (char) => char.toUpperCase());
 
   const formatDateValue = (value: any) => {
-    if (!value) return "-";
+    if (!value) return "—";
     const date = new Date(value);
-    return Number.isNaN(date.getTime()) ? String(value) : date.toLocaleString();
+    return Number.isNaN(date.getTime())
+      ? String(value)
+      : date.toLocaleDateString("en-IN", {
+          day: "2-digit",
+          month: "short",
+          year: "numeric",
+        });
   };
 
   const getDropdownValue = (key: string, value: any) => {
@@ -314,6 +330,9 @@ export default function BeneficiaryDetail() {
     if (key === "relation" || key === "relation_type") {
       return getDropdownLabel(relationTypes, value);
     }
+    if (key === "gender" || key === "gender_id") {
+      return getDropdownLabel(genders, value);
+    }
     if (key === "entity_type") {
       return getDropdownLabel(entityTypes, value);
     }
@@ -326,11 +345,11 @@ export default function BeneficiaryDetail() {
   const formatValue = (value: any, key = "") => {
     const dropdownValue = getDropdownValue(key, value);
     if (dropdownValue) return dropdownValue;
-    if (isEmptyValue(value)) return "-";
+    if (isEmptyValue(value)) return "—";
     if (typeof value === "boolean") return value ? "Yes" : "No";
-    if (key.includes("date") || key.endsWith("_at"))
+    if (key.includes("date") || key.endsWith("_at") || key === "dob")
       return formatDateValue(value);
-    if (Array.isArray(value)) return value.length ? value.join(", ") : "-";
+    if (Array.isArray(value)) return value.length ? value.join(", ") : "—";
     if (typeof value === "object") return JSON.stringify(value);
     return String(value);
   };
@@ -338,16 +357,16 @@ export default function BeneficiaryDetail() {
   const renderFieldGrid = (
     fields: { label: string; value: any; key?: string }[],
   ) => (
-    <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-px overflow-hidden rounded border border-slate-200">
+    <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-px overflow-hidden rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-200 dark:bg-slate-700">
       {fields.map((field) => (
         <div
           key={field.key || field.label}
           className="bg-white p-4 dark:bg-slate-800"
         >
-          <p className="text-xs font-medium uppercase text-gray-500">
+          <p className="text-xs font-semibold uppercase tracking-wider text-gray-500 dark:text-gray-400 mb-1">
             {field.label}
           </p>
-          <p className="mt-1 break-words text-sm font-medium text-gray-900 dark:text-gray-100">
+          <p className="break-words text-sm font-medium text-gray-900 dark:text-gray-100">
             {formatValue(field.value, field.key)}
           </p>
         </div>
@@ -374,163 +393,11 @@ export default function BeneficiaryDetail() {
     );
   };
 
-  const renderRecordsTable = (
-    records: any[],
-    emptyMessage: string,
-    hiddenColumns: string[] = [],
-  ) => {
-    if (!records.length) {
-      return <p className="text-gray-500 text-center py-8">{emptyMessage}</p>;
-    }
-
-    const columns = Array.from(
-      records.reduce((set: Set<string>, record) => {
-        Object.keys(record || {}).forEach((key) => set.add(key));
-        return set;
-      }, new Set<string>()),
-    ).filter((column) => !hiddenColumns.includes(column));
-
-    return (
-      <div className="overflow-x-auto rounded border border-slate-200">
-        <table className="min-w-full divide-y divide-slate-200 text-sm">
-          <thead className="bg-slate-100">
-            <tr>
-              <th className="whitespace-nowrap px-4 py-3 text-left font-semibold text-slate-700">
-                Sr No
-              </th>
-              {columns.map((column) => (
-                <th
-                  key={column}
-                  className="whitespace-nowrap px-4 py-3 text-left font-semibold text-slate-700"
-                >
-                  {column === "relation" && isOrg
-                    ? "Designation"
-                    : toTitle(column)}
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-slate-200 bg-white">
-            {records.map((record, index) => (
-              <tr key={record?.id ?? record?.uuid ?? index}>
-                <td className="whitespace-nowrap px-4 py-3 text-slate-600">
-                  {index + 1}
-                </td>
-                {columns.map((column) => (
-                  <td
-                    key={column}
-                    className="max-w-xs break-words px-4 py-3 text-slate-800"
-                  >
-                    {column === "file_path" || column === "file_url" ? (
-                      record?.[column] ? (
-                        <div className="flex items-center gap-2">
-                          {isImageFile(record?.file_name, record[column]) ? (
-                            <img
-                              src={record[column]}
-                              alt={record?.file_name || "preview"}
-                              className="h-10 w-10 object-cover rounded border border-gray-200 cursor-pointer"
-                              onClick={() =>
-                                openFileInNewTab(
-                                  record[column],
-                                  record?.file_name || "",
-                                )
-                              }
-                            />
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                openFileInNewTab(
-                                  record[column],
-                                  record?.file_name || "",
-                                )
-                              }
-                              className="h-10 w-10 rounded border border-gray-200 flex items-center justify-center text-primary bg-primary/5"
-                            >
-                              <i className="mgc_file_line text-lg" />
-                            </button>
-                          )}
-                          <button
-                            type="button"
-                            onClick={() =>
-                              openFileInNewTab(
-                                record[column],
-                                record?.file_name || "",
-                              )
-                            }
-                            className="text-primary hover:underline text-sm font-medium"
-                          >
-                            {record?.file_name || "View File"}
-                          </button>
-                        </div>
-                      ) : (
-                        "-"
-                      )
-                    ) : (
-                      formatValue(record?.[column], column)
-                    )}
-                  </td>
-                ))}
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    );
-  };
-
-  const orderedPersonalKeys = [
-    "id",
-    "beneficiary_id",
-    "beneficiary_code",
-    "first_name",
-    "middle_name",
-    "last_name",
-    "entity_type",
-    "registration_no",
-    "registration_date",
-    "organization_type",
-    "occupation_id",
-    "dob",
-    "date_of_birth",
-    "gender_id",
-    "gender_name",
-    "blood_group_id",
-    "blood_group_name",
-    "marital_status_id",
-    "marital_status_name",
-    "religion",
-    "caste_category_id",
-    "caste_category_name",
-    "mother_tongue",
-    "mother_tongue_name",
-    "languages_known",
-    "nationality",
-    "nationality_name",
-    "vulnerability_type_id",
-    "vulnerability_type_name",
-    "id_type_id",
-    "id_type_name",
-    "id_number",
-    "mobile_no",
-    "email",
-    "address_line1",
-    "address_line2",
-    "village",
-    "taluka",
-    "state_id",
-    "state_name",
-    "city_id",
-    "city_name",
-    "pincode",
-    "status",
-    "created_at",
-    "updated_at",
-  ];
-
+  // Strictly hide internal numeric IDs / UUIDs from all views
   const hiddenPersonalKeys = [
     "id",
     "beneficiary_id",
+    "organization_id",
     "gender_id",
     "blood_group_id",
     "marital_status_id",
@@ -574,115 +441,48 @@ export default function BeneficiaryDetail() {
       : []),
   ].filter(Boolean);
 
-  const hiddenFamilyColumns = [
-    "id",
-    "beneficiary_id",
-    "income",
-    "education",
-    "health_condition",
-    "is_dependent",
-    "dependent_status",
-    "created_at",
-    "updated_at",
-  ];
-
-  const hiddenDocumentColumns = [
-    "id",
-    "document_uuid",
-    "beneficiary_id",
-    "thumbnail_url",
-    "pf",
-    "status",
-    "created_at",
-    "updated_at",
-    "created_by",
-    "updated_by",
-    "file_url",
-  ];
-
-  const hiddenEducationColumns = [
-    "id",
-    "beneficiary_id",
-    "current_class_grade",
-    "distance_from_home_km",
-    "dropout_reason",
-    "scholarship_received",
-    "scholarship_amount",
-    "education_notes",
-    "monthly_income",
-    "skill_training_received",
-    "skill_type",
-    "land_owned_acres",
-    "schemes_availing",
-    "bank_account_linked",
-    "bank_name",
-    "account_number_masked",
-    "status",
-    "created_at",
-    "updated_at",
-  ];
-
-  const hiddenBankColumns = [
-    "id",
-    "bank_uuid",
-    "beneficiary_id",
-    "pf",
-    "image_url",
-    "image_path",
-    "status",
-    "created_at",
-    "updated_at",
-    "created_by",
-    "updated_by",
-  ];
-
   const beneficiaryRecord = beneficiary as any;
-  const personalFieldKeys = [
-    ...orderedPersonalKeys.filter(
-      (key) => key in beneficiaryRecord && !hiddenPersonalKeys.includes(key),
-    ),
-    ...Object.keys(beneficiaryRecord).filter(
-      (key) =>
-        !orderedPersonalKeys.includes(key) && !hiddenPersonalKeys.includes(key),
-    ),
-  ];
 
-  const allFields = personalFieldKeys.map((key) => ({
-    key,
-    label:
-      key === "dob" || key === "date_of_birth"
-        ? "Date of Birth"
-        : key === "first_name"
-          ? isOrg
-            ? "Organization Name"
-            : "First Name"
-          : key === "mobile_no"
-            ? isOrg
-              ? "Contact Person Mobile No."
-              : "Mobile No."
-            : key === "occupation_id"
+  const allFields = Object.keys(beneficiaryRecord)
+    .filter((key) => !hiddenPersonalKeys.includes(key))
+    .map((key) => ({
+      key,
+      label:
+        key === "beneficiary_code"
+          ? "Beneficiary Code"
+          : key === "dob" || key === "date_of_birth"
+            ? "Date of Birth"
+            : key === "first_name"
               ? isOrg
-                ? "Sector / Focus Area"
-                : "Occupation"
-              : key === "entity_type"
-                ? "Entity Type"
-                : key === "registration_no"
-                  ? "Registration / Reg. No."
-                  : key === "registration_date"
-                    ? "Date of Registration"
-                    : key === "organization_type"
-                      ? "Organization Type"
-                      : toTitle(key),
-    value:
-      key === "dob" && isEmptyValue(beneficiaryRecord[key])
-        ? beneficiaryRecord.date_of_birth
-        : key === "status" &&
-          ["pending", "under review", "underview"].includes(
-            (beneficiaryRecord[key] || "").toLowerCase(),
-          )
-          ? "Under Review"
-          : beneficiaryRecord[key],
-  }));
+                ? "Organization Name"
+                : "First Name"
+              : key === "mobile_no"
+                ? isOrg
+                  ? "Contact Person Mobile No."
+                  : "Mobile No."
+                : key === "occupation_id"
+                  ? isOrg
+                    ? "Sector / Focus Area"
+                    : "Occupation"
+                  : key === "entity_type"
+                    ? "Entity Type"
+                    : key === "registration_no"
+                      ? "Registration / Reg. No."
+                      : key === "registration_date"
+                        ? "Date of Registration"
+                        : key === "organization_type"
+                          ? "Organization Type"
+                          : toTitle(key),
+      value:
+        key === "dob" && isEmptyValue(beneficiaryRecord[key])
+          ? beneficiaryRecord.date_of_birth
+          : key === "status" &&
+            ["pending", "under review", "underview"].includes(
+              (beneficiaryRecord[key] || "").toLowerCase(),
+            )
+            ? "Under Review"
+            : beneficiaryRecord[key],
+    }));
 
   const personalFieldMap = allFields.reduce(
     (map, field) => ({ ...map, [field.key || field.label]: field }),
@@ -692,56 +492,8 @@ export default function BeneficiaryDetail() {
   const getPersonalFields = (keys: string[]) =>
     keys.map((key) => personalFieldMap[key]).filter(Boolean);
 
-  const groupedPersonalKeys = [
-    "id",
-    "beneficiary_id",
-    "beneficiary_code",
-    "first_name",
-    "middle_name",
-    "last_name",
-    "dob",
-    "date_of_birth",
-    "gender_id",
-    "gender_name",
-    "blood_group_id",
-    "blood_group_name",
-    "marital_status_id",
-    "marital_status_name",
-    "religion",
-    "caste_category_id",
-    "caste_category_name",
-    "mother_tongue",
-    "mother_tongue_name",
-    "languages_known",
-    "nationality",
-    "nationality_name",
-    "vulnerability_type_id",
-    "vulnerability_type_name",
-    "id_type_id",
-    "id_type_name",
-    "id_number",
-    "mobile_no",
-    "email",
-    "address_line1",
-    "address_line2",
-    "village",
-    "taluka",
-    "state_id",
-    "state_name",
-    "city_id",
-    "city_name",
-    "pincode",
-    "status",
-    "created_at",
-    "updated_at",
-  ];
-
-  const additionalPersonalFields = allFields.filter(
-    (field) => field.key && !groupedPersonalKeys.includes(field.key),
-  );
-
   return (
-    <div>
+    <div className="space-y-6 pb-12">
       <PageBreadcrumb
         title="Beneficiary Details"
         name={fullName}
@@ -749,32 +501,34 @@ export default function BeneficiaryDetail() {
       />
 
       {/* Header Card */}
-      <div className="card mt-6">
-        <div className="flex flex-wrap justify-between items-start p-6 border-b">
+      <div className="card p-6 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 shadow-sm rounded-xl">
+        <div className="flex flex-wrap justify-between items-start gap-4">
           <div className="flex items-center gap-4">
             {beneficiary.photo_url ? (
               <img
                 src={beneficiary.photo_url}
                 alt={fullName}
-                className="w-20 h-20 rounded-full object-contain bg-gray-100"
+                className="w-20 h-20 rounded-2xl object-cover border border-gray-200 dark:border-gray-700 shadow-sm"
               />
             ) : (
-              <div className="w-20 h-20 rounded-full bg-primary/20 flex items-center justify-center">
-                <i className="mgc_user_3_line text-4xl text-primary"></i>
+              <div className="w-20 h-20 rounded-2xl bg-primary/10 border border-primary/20 flex items-center justify-center">
+                <i className="mgc_user_heart_line text-4xl text-primary"></i>
               </div>
             )}
             <div>
-              <h2 className="text-2xl font-bold">{fullName}</h2>
-              <p className="text-gray-500">
-                ID: {beneficiary.beneficiary_code || beneficiary.id}
+              <h2 className="text-2xl font-bold text-slate-900 dark:text-white">
+                {fullName}
+              </h2>
+              <p className="text-sm font-semibold text-primary mt-0.5">
+                Beneficiary Code: {beneficiary.beneficiary_code || "—"}
               </p>
-              <div className="mt-2 flex gap-2">
+              <div className="mt-2 flex items-center gap-2">
                 <span
-                  className={`inline-flex items-center gap-1.5 py-1 px-3 rounded text-xs text-white font-medium ${(beneficiary.status || "active").toLowerCase() === "active"
-                    ? "bg-success/90"
+                  className={`inline-flex items-center gap-1.5 py-1 px-3 rounded-full text-xs font-semibold ${(beneficiary.status || "active").toLowerCase() === "active"
+                    ? "bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-300"
                     : (beneficiary.status || "").toLowerCase() === "inactive"
-                      ? "bg-warning/90"
-                      : "bg-dark/80"
+                      ? "bg-yellow-100 text-yellow-700 dark:bg-yellow-900/30 dark:text-yellow-300"
+                      : "bg-slate-100 text-slate-700 dark:bg-slate-700 dark:text-slate-300"
                     }`}
                 >
                   {["pending", "under review", "underview"].includes(
@@ -783,122 +537,104 @@ export default function BeneficiaryDetail() {
                     ? "Under Review"
                     : beneficiary.status || "Active"}
                 </span>
+                {isOrg && (
+                  <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-indigo-100 text-indigo-700 dark:bg-indigo-900/30 dark:text-indigo-300">
+                    Organization
+                  </span>
+                )}
               </div>
             </div>
           </div>
 
-          <div className="flex gap-2">
-            {/* {can_update && (
-              <button
-                onClick={handleEdit}
-                className="btn bg-amber-600 text-white"
-              >
-                <i className="mgc_edit_line me-2"></i> Edit
-              </button>
-            )} */}
+          <div className="flex items-center gap-2">
+            <button
+              onClick={handleEdit}
+              className="btn btn-sm bg-primary text-white hover:bg-primary-600 flex items-center gap-1.5 px-3 py-1.5"
+            >
+              <i className="mgc_edit_line text-base"></i> Edit
+            </button>
             <button
               onClick={() => navigate("/apps/beneficiary")}
-              className="btn bg-gray-400 text-white"
+              className="btn btn-sm bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-200 flex items-center gap-1.5 px-3 py-1.5"
             >
-              <i className="mgc_arrow_left_line me-2"></i> Back
+              <i className="mgc_arrow_left_line text-base"></i> Back to List
             </button>
           </div>
         </div>
+      </div>
 
+      {/* Main Tabs Container */}
+      <div className="bg-white dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700 shadow-sm overflow-hidden">
         {/* Tab Navigation */}
-        <div className="flex border-b">
-          <button
-            onClick={() => setActiveTab("personal")}
-            className={`flex-1 py-3 px-4 text-center font-medium ${activeTab === "personal"
-              ? "border-b-2 border-primary text-primary"
-              : "text-gray-600 hover:text-gray-900"
+        <div className="flex flex-wrap border-b border-slate-200 dark:border-slate-700 bg-slate-50/50 dark:bg-slate-800 px-6 pt-2 gap-1">
+          {[
+            { id: "personal", label: isOrg ? "Organization Info" : "Personal Info", icon: "mgc_user_line" },
+            { id: "family", label: isOrg ? "Key Personnel" : "Family Members", icon: "mgc_home_line", count: familyMembers.length },
+            { id: "documents", label: "Documents", icon: "mgc_file_line", count: documents.length },
+            { id: "education", label: "Education", icon: "mgc_book_line", count: educationDetails.length },
+            { id: "bank", label: "Bank Details", icon: "mgc_bank_line", count: bankDetails.length },
+            { id: "programs", label: "Program Enrollment", icon: "mgc_list_check_3_line", count: programEnrollments.length },
+          ].map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setActiveTab(tab.id)}
+              className={`flex items-center gap-2 px-4 py-3 text-xs sm:text-sm font-semibold border-b-2 transition-all rounded-t-lg ${
+                activeTab === tab.id
+                  ? "border-primary text-primary bg-white dark:bg-slate-800 shadow-xs -mb-px"
+                  : "border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
               }`}
-          >
-            {isOrg ? "Organization Info" : "Personal Info"}
-          </button>
-          <button
-            onClick={() => setActiveTab("family")}
-            className={`flex-1 py-3 px-4 text-center font-medium ${activeTab === "family"
-              ? "border-b-2 border-primary text-primary"
-              : "text-gray-600 hover:text-gray-900"
-              }`}
-          >
-            {isOrg ? "Key Personnel" : "Family Members"}
-          </button>
-          <button
-            onClick={() => setActiveTab("documents")}
-            className={`flex-1 py-3 px-4 text-center font-medium ${activeTab === "documents"
-              ? "border-b-2 border-primary text-primary"
-              : "text-gray-600 hover:text-gray-900"
-              }`}
-          >
-            Documents
-          </button>
-          <button
-            onClick={() => setActiveTab("education")}
-            className={`flex-1 py-3 px-4 text-center font-medium ${activeTab === "education"
-              ? "border-b-2 border-primary text-primary"
-              : "text-gray-600 hover:text-gray-900"
-              }`}
-          >
-            Education
-          </button>
-          <button
-            onClick={() => setActiveTab("bank")}
-            className={`flex-1 py-3 px-4 text-center font-medium ${activeTab === "bank"
-              ? "border-b-2 border-primary text-primary"
-              : "text-gray-600 hover:text-gray-900"
-              }`}
-          >
-            Bank Details
-          </button>
-          <button
-            onClick={() => setActiveTab("programs")}
-            className={`flex-1 py-3 px-4 text-center font-medium ${activeTab === "programs"
-              ? "border-b-2 border-primary text-primary"
-              : "text-gray-600 hover:text-gray-900"
-              }`}
-          >
-            Program Enrollment
-          </button>
+            >
+              <i className={`${tab.icon} text-base`} />
+              <span>{tab.label}</span>
+              {tab.count !== undefined && (
+                <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold ${
+                  activeTab === tab.id
+                    ? "bg-primary/10 text-primary"
+                    : "bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300"
+                }`}>
+                  {tab.count}
+                </span>
+              )}
+            </button>
+          ))}
         </div>
 
         {/* Tab Content */}
         <div className="p-6">
+          {/* ── Personal / Org Info Tab ── */}
           {activeTab === "personal" && (
             <div className="space-y-8">
               {renderPersonalSection(
                 "Identity",
                 getPersonalFields([
-                  "id",
-                  "beneficiary_id",
                   "beneficiary_code",
                   "first_name",
                   "middle_name",
                   "last_name",
                   "date_of_birth",
+                  "entity_type",
+                  "registration_no",
+                  "registration_date",
+                  "organization_type",
                 ]),
               )}
 
-              {renderPersonalSection(
-                "Demographics",
-                getPersonalFields([
-                  "gender_name",
-                  "gender_id",
-                  "blood_group_name",
-                  "blood_group_id",
-                  "marital_status_name",
-                  "marital_status_id",
-                  "religion",
-                  "caste_category_name",
-                  "caste_category_id",
-                  "mother_tongue",
-                  "languages_known",
-                  "nationality",
-                  "vulnerability_type_name",
-                  "vulnerability_type_id",
-                ]),
-              )}
+              {!isOrg &&
+                renderPersonalSection(
+                  "Demographics",
+                  getPersonalFields([
+                    "gender_name",
+                    "blood_group_name",
+                    "marital_status_name",
+                    "religion",
+                    "caste_category_name",
+                    "mother_tongue",
+                    "languages_known",
+                    "nationality",
+                    "vulnerability_type_name",
+                  ]),
+                )}
 
               {renderPersonalSection(
                 "Contact",
@@ -906,8 +642,8 @@ export default function BeneficiaryDetail() {
                   "mobile_no",
                   "email",
                   "id_type_name",
-                  "id_type_id",
                   "id_number",
+                  "occupation_id",
                 ]),
               )}
 
@@ -919,48 +655,264 @@ export default function BeneficiaryDetail() {
                   "village",
                   "taluka",
                   "state_name",
-                  "state_id",
                   "city_name",
-                  "city_id",
                   "pincode",
                 ]),
               )}
 
               {renderPersonalSection(
-                "Record",
+                "Record Details",
                 getPersonalFields(["status", "created_at", "updated_at"]),
               )}
             </div>
           )}
 
-          {activeTab === "family" &&
-            renderRecordsTable(
-              familyMembers,
-              isOrg ? "No key personnel added" : "No family members added",
-              hiddenFamilyColumns,
-            )}
+          {/* ── Family Members Tab ── */}
+          {activeTab === "family" && (
+            <div>
+              {familyMembers.length > 0 ? (
+                <div className="overflow-x-auto border border-slate-200 dark:border-slate-700 rounded-xl">
+                  <table className="min-w-full divide-y divide-slate-200 dark:divide-slate-700 text-sm">
+                    <thead className="bg-slate-50 dark:bg-slate-900 text-xs uppercase font-semibold text-slate-600 dark:text-slate-300">
+                      <tr>
+                        <th className="px-4 py-3 text-left">#</th>
+                        <th className="px-4 py-3 text-left">Name</th>
+                        <th className="px-4 py-3 text-left">{isOrg ? "Designation" : "Relation"}</th>
+                        <th className="px-4 py-3 text-left">Age</th>
+                        <th className="px-4 py-3 text-left">Gender</th>
+                        <th className="px-4 py-3 text-left">Mobile</th>
+                        <th className="px-4 py-3 text-left">Occupation</th>
+                        <th className="px-4 py-3 text-left">Status</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 dark:divide-slate-700 bg-white dark:bg-slate-800">
+                      {familyMembers.map((m, idx) => (
+                        <tr key={m.id || idx} className="hover:bg-slate-50 dark:hover:bg-slate-700/40">
+                          <td className="px-4 py-3 text-slate-400 text-xs">{idx + 1}</td>
+                          <td className="px-4 py-3 font-medium text-slate-900 dark:text-white">
+                            {m.member_name || m.name || "—"}
+                          </td>
+                          <td className="px-4 py-3 text-slate-600 dark:text-slate-300">
+                            {getDropdownValue("relation", m.relation || m.relation_type) || m.relation || "—"}
+                          </td>
+                          <td className="px-4 py-3 text-slate-600 dark:text-slate-300">{m.age ?? "—"}</td>
+                          <td className="px-4 py-3 text-slate-600 dark:text-slate-300">
+                            {getDropdownValue("gender", m.gender_id || m.gender) || "—"}
+                          </td>
+                          <td className="px-4 py-3 text-slate-600 dark:text-slate-300">{m.mobile || "—"}</td>
+                          <td className="px-4 py-3 text-slate-600 dark:text-slate-300">{m.occupation || "—"}</td>
+                          <td className="px-4 py-3">
+                            <span className="px-2 py-0.5 rounded-full text-xs font-medium bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-300">
+                              {m.status || "Active"}
+                            </span>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ) : (
+                <div className="text-center py-12 text-slate-400">
+                  <i className="mgc_home_line text-4xl mb-2 inline-block"></i>
+                  <p>{isOrg ? "No key personnel added" : "No family members added"}</p>
+                </div>
+              )}
+            </div>
+          )}
 
-          {activeTab === "documents" &&
-            renderRecordsTable(
-              documents,
-              "No documents added",
-              hiddenDocumentColumns,
-            )}
+          {/* ── Documents Tab ── */}
+          {activeTab === "documents" && (
+            <div>
+              {documents.length > 0 ? (
+                <div className="overflow-x-auto border border-slate-200 dark:border-slate-700 rounded-xl">
+                  <table className="min-w-full divide-y divide-slate-200 dark:divide-slate-700 text-sm">
+                    <thead className="bg-slate-50 dark:bg-slate-900 text-xs uppercase font-semibold text-slate-600 dark:text-slate-300">
+                      <tr>
+                        <th className="px-4 py-3 text-left">#</th>
+                        <th className="px-4 py-3 text-left">Document Type</th>
+                        <th className="px-4 py-3 text-left">Document Number</th>
+                        <th className="px-4 py-3 text-left">File Preview / Attachment</th>
+                        <th className="px-4 py-3 text-left">File Name</th>
+                        <th className="px-4 py-3 text-left">File Size</th>
+                        <th className="px-4 py-3 text-left">Uploaded On</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 dark:divide-slate-700 bg-white dark:bg-slate-800">
+                      {documents.map((doc, idx) => {
+                        const fileTarget = doc.file_path || doc.file_url;
+                        const isImg = isImageFile(doc.file_name, fileTarget);
 
-          {activeTab === "education" &&
-            renderRecordsTable(
-              educationDetails,
-              "No education details added",
-              hiddenEducationColumns,
-            )}
+                        return (
+                          <tr key={doc.id || doc.document_uuid || idx} className="hover:bg-slate-50 dark:hover:bg-slate-700/40">
+                            <td className="px-4 py-3 text-slate-400 text-xs">{idx + 1}</td>
+                            <td className="px-4 py-3 font-medium text-slate-900 dark:text-white">
+                              {getDropdownValue("document_type", doc.document_type) || "Document"}
+                            </td>
+                            <td className="px-4 py-3 font-mono text-slate-600 dark:text-slate-300">
+                              {doc.document_number || "—"}
+                            </td>
+                            <td className="px-4 py-3">
+                              {fileTarget ? (
+                                <div className="flex items-center gap-3">
+                                  {isImg ? (
+                                    <img
+                                      src={fileTarget}
+                                      alt={doc.file_name || "Document preview"}
+                                      className="h-10 w-10 object-cover rounded-lg border border-slate-200 dark:border-slate-700 shadow-2xs cursor-pointer hover:opacity-80 transition"
+                                      onClick={() => openFileInNewTab(fileTarget, doc.file_name || "document")}
+                                      title="Click to view full image"
+                                    />
+                                  ) : (
+                                    <div
+                                      onClick={() => openFileInNewTab(fileTarget, doc.file_name || "document")}
+                                      className="h-10 w-10 rounded-lg border border-slate-200 dark:border-slate-700 bg-primary/10 flex items-center justify-center text-primary cursor-pointer hover:bg-primary/20 transition"
+                                      title="Click to view file"
+                                    >
+                                      <i className="mgc_file_line text-xl"></i>
+                                    </div>
+                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={() => openFileInNewTab(fileTarget, doc.file_name || "document")}
+                                    className="btn btn-xs bg-primary/10 hover:bg-primary/20 text-primary font-semibold flex items-center gap-1 px-2.5 py-1 rounded"
+                                  >
+                                    <i className="mgc_eye_line text-xs"></i> View File
+                                  </button>
+                                </div>
+                              ) : (
+                                <span className="text-slate-400 text-xs">No file attached</span>
+                              )}
+                            </td>
+                            <td className="px-4 py-3 text-slate-600 dark:text-slate-300">
+                              {doc.file_name || "—"}
+                            </td>
+                            <td className="px-4 py-3 text-slate-500 text-xs whitespace-nowrap">
+                              {formatFileSize(doc.file_size)}
+                            </td>
+                            <td className="px-4 py-3 text-slate-500 text-xs whitespace-nowrap">
+                              {formatDateValue(doc.created_at)}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              ) : (
+                <div className="text-center py-12 text-slate-400">
+                  <i className="mgc_file_line text-4xl mb-2 inline-block"></i>
+                  <p>No documents attached for this beneficiary</p>
+                </div>
+              )}
+            </div>
+          )}
 
-          {activeTab === "bank" &&
-            renderRecordsTable(
-              bankDetails,
-              "No bank details added",
-              hiddenBankColumns,
-            )}
+          {/* ── Education Tab ── */}
+          {activeTab === "education" && (
+            <div>
+              {educationDetails.length > 0 ? (
+                <div className="overflow-x-auto border border-slate-200 dark:border-slate-700 rounded-xl">
+                  <table className="min-w-full divide-y divide-slate-200 dark:divide-slate-700 text-sm">
+                    <thead className="bg-slate-50 dark:bg-slate-900 text-xs uppercase font-semibold text-slate-600 dark:text-slate-300">
+                      <tr>
+                        <th className="px-4 py-3 text-left">#</th>
+                        <th className="px-4 py-3 text-left">Education Status</th>
+                        <th className="px-4 py-3 text-left">Class / Grade</th>
+                        <th className="px-4 py-3 text-left">School / Institution</th>
+                        <th className="px-4 py-3 text-left">School Type</th>
+                        <th className="px-4 py-3 text-left">Medium</th>
+                        <th className="px-4 py-3 text-left">Annual Expenses</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 dark:divide-slate-700 bg-white dark:bg-slate-800">
+                      {educationDetails.map((edu, idx) => (
+                        <tr key={edu.id || idx} className="hover:bg-slate-50 dark:hover:bg-slate-700/40">
+                          <td className="px-4 py-3 text-slate-400 text-xs">{idx + 1}</td>
+                          <td className="px-4 py-3 font-medium text-slate-900 dark:text-white">
+                            {getDropdownValue("education_status", edu.education_status) || "—"}
+                          </td>
+                          <td className="px-4 py-3 text-slate-600 dark:text-slate-300">{edu.current_class_grade || "—"}</td>
+                          <td className="px-4 py-3 text-slate-600 dark:text-slate-300">{edu.school_institution_name || "—"}</td>
+                          <td className="px-4 py-3 text-slate-600 dark:text-slate-300">
+                            {getDropdownValue("school_type", edu.school_type) || "—"}
+                          </td>
+                          <td className="px-4 py-3 text-slate-600 dark:text-slate-300">{edu.medium_of_instruction || "—"}</td>
+                          <td className="px-4 py-3 font-semibold text-slate-800 dark:text-slate-200">
+                            {edu.annual_education_expenses ? `₹${Number(edu.annual_education_expenses).toLocaleString("en-IN")}` : "—"}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ) : (
+                <div className="text-center py-12 text-slate-400">
+                  <i className="mgc_book_line text-4xl mb-2 inline-block"></i>
+                  <p>No education details recorded</p>
+                </div>
+              )}
+            </div>
+          )}
 
+          {/* ── Bank Details Tab ── */}
+          {activeTab === "bank" && (
+            <div>
+              {bankDetails.length > 0 ? (
+                <div className="overflow-x-auto border border-slate-200 dark:border-slate-700 rounded-xl">
+                  <table className="min-w-full divide-y divide-slate-200 dark:divide-slate-700 text-sm">
+                    <thead className="bg-slate-50 dark:bg-slate-900 text-xs uppercase font-semibold text-slate-600 dark:text-slate-300">
+                      <tr>
+                        <th className="px-4 py-3 text-left">#</th>
+                        <th className="px-4 py-3 text-left">Bank Name</th>
+                        <th className="px-4 py-3 text-left">Account Number</th>
+                        <th className="px-4 py-3 text-left">IFSC Code</th>
+                        <th className="px-4 py-3 text-left">Branch</th>
+                        <th className="px-4 py-3 text-left">Account Type</th>
+                        <th className="px-4 py-3 text-left">Passbook / Cheque Copy</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 dark:divide-slate-700 bg-white dark:bg-slate-800">
+                      {bankDetails.map((b, idx) => {
+                        const bankImg = b.image_path || b.image_url;
+                        return (
+                          <tr key={b.id || b.bank_uuid || idx} className="hover:bg-slate-50 dark:hover:bg-slate-700/40">
+                            <td className="px-4 py-3 text-slate-400 text-xs">{idx + 1}</td>
+                            <td className="px-4 py-3 font-medium text-slate-900 dark:text-white">{b.bank_name || "—"}</td>
+                            <td className="px-4 py-3 font-mono font-semibold text-slate-800 dark:text-slate-200">{b.account_number || "—"}</td>
+                            <td className="px-4 py-3 font-mono text-slate-600 dark:text-slate-300">{b.ifsc_code || "—"}</td>
+                            <td className="px-4 py-3 text-slate-600 dark:text-slate-300">{b.branch_name || "—"}</td>
+                            <td className="px-4 py-3 text-slate-600 dark:text-slate-300">
+                              {getDropdownValue("account_type", b.account_type) || b.account_type || "—"}
+                            </td>
+                            <td className="px-4 py-3">
+                              {bankImg ? (
+                                <button
+                                  type="button"
+                                  onClick={() => openFileInNewTab(bankImg, `passbook_${b.account_number || "doc"}`)}
+                                  className="btn btn-xs bg-primary/10 hover:bg-primary/20 text-primary font-semibold flex items-center gap-1 px-2.5 py-1 rounded"
+                                >
+                                  <i className="mgc_attachment_line text-xs"></i> View Attachment
+                                </button>
+                              ) : (
+                                <span className="text-slate-400 text-xs">No attachment</span>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              ) : (
+                <div className="text-center py-12 text-slate-400">
+                  <i className="mgc_bank_line text-4xl mb-2 inline-block"></i>
+                  <p>No bank details recorded</p>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* ── Program Enrollment Tab ── */}
           {activeTab === "programs" && (
             <ProgramEnrollmentTab
               enrollments={programEnrollments}

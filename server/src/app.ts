@@ -16,8 +16,12 @@ app.use(
       "X-Requested-With",
       "X-Authorization",
       "x-authorization",
+      "X-Organization-Slug",
+      "x-organization-slug",
+      "X-Selected-Organization-Id",
+      "x-selected-organization-id",
     ],
-    exposedHeaders: ["Authorization", "X-Authorization"],
+    exposedHeaders: ["Authorization", "X-Authorization", "X-Organization-Slug", "x-organization-slug", "X-Selected-Organization-Id", "x-selected-organization-id"],
   }),
 );
 app.use(express.json({ limit: "15mb" }));

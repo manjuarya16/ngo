@@ -15,10 +15,11 @@ export interface ModuleAccess {
 export interface AccessManagementStore {
   access: ModuleAccess[];
   userAccess: ModuleAccess[];
+  userAccessLoaded: boolean;
   loading: boolean;
   saving: boolean;
   error: string | null;
-  fetchRoleAccess: (roleId: number) => Promise<void>;
+  fetchRoleAccess: (roleId: number, force?: boolean) => Promise<void>;
   fetchUserAccess: (roleId: number) => Promise<void>;
   saveRoleAccess: (roleId: number, access: ModuleAccess[]) => Promise<void>;
   deleteRoleAccess: (roleId: number, moduleKey: string) => Promise<void>;

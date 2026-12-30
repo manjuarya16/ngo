@@ -24,6 +24,7 @@ const AssetMasterApp = () => {
     fetchAllAssetMaster,
     addAssetMaster,
     updateAssetMaster,
+    deleteAssetMaster,
     fetchAssetItems,
     addAssetItem,
     updateAssetItem,
@@ -79,10 +80,31 @@ const AssetMasterApp = () => {
   const handleSaveCat = async (name: string, desc: string, status: string) => {
     setSaving(true);
     try {
+      // Ensure a Root node exists for this org before adding a category
+      let rootId = root?.id;
+      if (!rootId) {
+        await addAssetMaster({
+          parent_id: null,
+          type_name: "Root",
+          description: "Root",
+          status: "A",
+        });
+        await fetchAllAssetMaster();
+        // root is now refreshed via the store, but we need the new root id
+        const refreshedRoot = useAssetStore
+          .getState()
+          .assetMasters.find((m) => m.parent_id === null);
+        rootId = refreshedRoot?.id;
+      }
+
+      if (!rootId) {
+        throw new Error("Failed to initialize asset master root for this organization.");
+      }
+
       if (editingCat) {
         await updateAssetMaster({
           id: editingCat.id,
-          parent_id: root?.id ?? 1,
+          parent_id: rootId,
           type_name: name,
           description: desc,
           status,
@@ -90,7 +112,7 @@ const AssetMasterApp = () => {
         handleSuccessResponse("Asset Category", "updated", null);
       } else {
         await addAssetMaster({
-          parent_id: root?.id ?? 1,
+          parent_id: rootId,
           type_name: name,
           description: desc,
           status,
@@ -108,6 +130,16 @@ const AssetMasterApp = () => {
     } finally {
       setSaving(false);
     }
+  };
+
+  const handleDeleteCat = async (cat: AssetMaster) => {
+    const res = await showConfirmDialog(
+      "Delete Category?",
+      `"${cat.type_name}" will be marked inactive.`,
+    );
+    if (!res.isConfirmed) return;
+    await deleteAssetMaster(cat.id);
+    handleSuccessResponse("Asset Category", "deleted", null);
   };
 
   const handleSaveItem = async (data: AssetItemPayload) => {
@@ -315,21 +347,6 @@ const AssetMasterApp = () => {
                           className="inline-flex items-center px-1"
                         >
                           <i className="mgc_add_circle_line text-lg text-success hover:text-success/80" />
-                        </button>
-                      )}
-                      {can_update && (
-                        <button
-                          type="button"
-                          title="Edit"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setEditingCat(cat);
-                            setShowCatForm(true);
-                            setShowItemForm(null);
-                          }}
-                          className="p-1.5 rounded-lg text-amber-500 hover:bg-amber-50 dark:hover:bg-amber-900/30 transition-colors"
-                        >
-                          <i className="mgc_edit_line text-base" />
                         </button>
                       )}
                     </div>

@@ -11,6 +11,18 @@ const resolveImageUrl = (img: string | null | undefined): string | null => {
   return `${base}${img.startsWith("/") ? "" : "/"}${img}`;
 };
 
+/** Decode JWT payload without verifying signature (client-side display only) */
+const decodeJwtPayload = (token: string): Record<string, any> | null => {
+  try {
+    const base64 = token.split(".")[1];
+    if (!base64) return null;
+    const json = atob(base64.replace(/-/g, "+").replace(/_/g, "/"));
+    return JSON.parse(json);
+  } catch {
+    return null;
+  }
+};
+
 const ProfileDropDown = ({
   menuItems,
   profiliePic,
@@ -18,8 +30,25 @@ const ProfileDropDown = ({
 }: ProfileDropDownProps) => {
   const navigate = useNavigate();
   const { user, logout, reset } = useAuthStore();
+  const isSuperAdmin = sessionStorage.getItem("super_admin_session") !== null;
 
-  const profileImg = resolveImageUrl(user?.profile_img) ?? profiliePic;
+  // Decode token to get real name/email for Super Admin users
+  const superAdminInfo = React.useMemo(() => {
+    if (!isSuperAdmin) return null;
+    const token = sessionStorage.getItem("super_admin_session");
+    if (!token) return null;
+    const payload = decodeJwtPayload(token);
+    return {
+      name: payload?.name || "Super Admin",
+      email: payload?.email || "",
+    };
+  }, [isSuperAdmin]);
+
+  const profileImg = isSuperAdmin ? null : (resolveImageUrl(user?.profile_img) ?? profiliePic);
+
+  const displayInitial = isSuperAdmin
+    ? (superAdminInfo?.name?.charAt(0)?.toUpperCase() || "S")
+    : (user?.name ? user.name.charAt(0).toUpperCase() : "U");
 
   const PopoverToggler = () => (
     <div className="flex items-center gap-2 cursor-pointer">
@@ -31,21 +60,26 @@ const ProfileDropDown = ({
         />
       ) : (
         <div className="rounded-full h-10 w-10 bg-primary flex items-center justify-center text-white font-semibold text-sm">
-          {user?.name ? user.name.charAt(0).toUpperCase() : "U"}
+          {displayInitial}
         </div>
       )}
     </div>
   );
 
   const handleLogout = async () => {
-    try {
-      await logout();
-    } catch (error) {
-      console.error("Logout error:", error);
-    } finally {
-      reset();
-      sessionStorage.clear();
-      navigate("/auth/login", { replace: true });
+    if (isSuperAdmin) {
+      sessionStorage.removeItem("super_admin_session");
+      navigate("/admin/login", { replace: true });
+    } else {
+      try {
+        await logout();
+      } catch (error) {
+        console.error("Logout error:", error);
+      } finally {
+        reset();
+        sessionStorage.clear();
+        navigate("/auth/login", { replace: true });
+      }
     }
   };
 
@@ -60,14 +94,14 @@ const ProfileDropDown = ({
         {/* User info header */}
         <div className="px-3 py-2 mb-1 border-b border-gray-200 dark:border-gray-700">
           <p className="text-sm font-semibold text-gray-800 dark:text-gray-200 truncate">
-            {user?.name || "User"}
+            {isSuperAdmin ? (superAdminInfo?.name || "Super Admin") : (user?.name || "User")}
           </p>
           <p className="text-xs text-gray-500 dark:text-gray-400 truncate">
-            {user?.email || ""}
+            {isSuperAdmin ? (superAdminInfo?.email || "") : (user?.email || "")}
           </p>
         </div>
 
-        {(menuItems || []).map((item, idx) => (
+        {!isSuperAdmin && (menuItems || []).map((item, idx) => (
           <React.Fragment key={idx}>
             <Link
               className="flex items-center py-2 px-3 rounded-md text-sm text-gray-800 hover:bg-gray-100 dark:text-gray-400 dark:hover:bg-gray-700 dark:hover:text-gray-300"

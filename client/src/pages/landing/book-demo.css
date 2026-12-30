@@ -1,0 +1,170 @@
+.demo-pricing-page {
+  padding-bottom: 2rem;
+}
+
+.demo-laptop-main {
+  gap: 0.55em;
+}
+
+.demo-laptop-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6em;
+}
+
+.demo-laptop-heading > div {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.demo-laptop-heading small {
+  color: var(--brand-soft);
+  font-size: 0.78em;
+  font-weight: 700;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+}
+
+.demo-laptop-heading b {
+  font-size: 1.25em;
+}
+
+.demo-laptop-heading > span {
+  flex: none;
+  border: 1px solid var(--border);
+  border-radius: 0.45em;
+  padding: 0.35em 0.6em;
+  background: var(--accent);
+  color: var(--brand);
+  font-size: 0.8em;
+  font-weight: 700;
+}
+
+.demo-laptop-steps {
+  position: relative;
+  min-height: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 0.45em;
+}
+
+.demo-laptop-steps::before {
+  position: absolute;
+  top: 1.2em;
+  bottom: 1.2em;
+  left: 1.2em;
+  width: 1px;
+  background: linear-gradient(
+    to bottom,
+    color-mix(in srgb, var(--brand) 48%, transparent),
+    color-mix(in srgb, var(--brand) 12%, transparent)
+  );
+  content: "";
+}
+
+.demo-laptop-step {
+  position: relative;
+  min-height: 0;
+  flex: 1;
+  display: grid;
+  grid-template-columns: 2.5em minmax(0, 1fr);
+  align-items: center;
+  gap: 0.65em;
+}
+
+.demo-laptop-step-icon {
+  position: relative;
+  z-index: 1;
+  width: 2.5em;
+  height: 2.5em;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--border);
+  border-radius: 0.6em;
+  background: var(--surface);
+  color: var(--brand);
+}
+
+.demo-laptop-step-icon svg {
+  width: 1.3em;
+  height: 1.3em;
+}
+
+.demo-laptop-step.is-active .demo-laptop-step-icon {
+  border-color: var(--brand);
+  background: var(--brand);
+  color: var(--brand-foreground);
+}
+
+.demo-laptop-step-card {
+  min-width: 0;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  border: 1px solid var(--border);
+  border-radius: 0.6em;
+  padding: 0.5em 0.75em;
+  background: var(--surface);
+}
+
+.demo-laptop-step.is-active .demo-laptop-step-card {
+  border-color: color-mix(in srgb, var(--brand) 36%, var(--border));
+  background: color-mix(in srgb, var(--brand-soft) 18%, var(--surface));
+}
+
+.demo-laptop-step-card > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5em;
+}
+
+.demo-laptop-step-card b {
+  overflow: hidden;
+  font-size: 1em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.demo-laptop-step-card small {
+  flex: none;
+  color: var(--brand-soft);
+  font-size: 0.8em;
+  font-weight: 700;
+}
+
+.demo-laptop-step-card p {
+  margin: 0.2em 0 0;
+  overflow: hidden;
+  color: var(--muted-foreground);
+  font-size: 0.82em;
+  line-height: 1.35;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.demo-laptop-cta {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  border: 1px solid color-mix(in srgb, var(--brand) 22%, var(--border));
+  border-radius: 0.55em;
+  padding: 0.45em 0.75em;
+  background: var(--accent);
+  text-align: center;
+}
+
+.demo-laptop-cta b {
+  color: var(--brand);
+  font-size: 0.9em;
+}
+
+.demo-laptop-cta small {
+  color: var(--muted-foreground);
+  font-size: 0.75em;
+}

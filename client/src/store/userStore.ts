@@ -18,6 +18,7 @@ export const useUserStore = create<UserStore>((set, get) => ({
     per_page = 10,
     force = false,
     excludeRole: number | string | null = null,
+    isSuperAdminMode = false,
   ): Promise<UsersResponse | void> => {
     // If a fetch is already in-flight for the same params and not forced, return it
     if (_usersFetchInFlight && !force) return _usersFetchInFlight;
@@ -28,6 +29,9 @@ export const useUserStore = create<UserStore>((set, get) => ({
         let url = `/user/?page=${page}&per_page=${per_page}`;
         if (excludeRole !== null && excludeRole !== undefined) {
           url += `&exclude_role=${excludeRole}`;
+        }
+        if (isSuperAdminMode) {
+          url += `&superadmin=true`;
         }
         const response = await API.get(url);
         if (response.data?.success && response.data.data) {

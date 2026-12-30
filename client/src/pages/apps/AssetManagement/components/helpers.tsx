@@ -51,21 +51,29 @@ export const acquisitionTypeLabel: Record<string, string> = {
 // STAT CARD COMPONENT
 // ─────────────────────────────────────────────────────────────
 
-export const StatCard = ({ label, value, icon, bg, iconColor }: StatCardProps) => (
-  <div className="card">
-    <div className="p-5">
-      <div className="flex justify-between items-start">
-        <div>
-          <p className="text-sm text-gray-500 dark:text-gray-400 mb-1">{label}</p>
-          <h3 className="text-2xl font-bold text-gray-800 dark:text-gray-100">{value}</h3>
-        </div>
-        <div className={`w-14 h-14 rounded-full flex items-center justify-center ${bg}`}>
-          <i className={`${icon} text-2xl ${iconColor}`} />
+export const StatCard = ({ label, value, icon, bg, iconColor }: StatCardProps) => {
+  const borderMap: Record<string, string> = {
+    "bg-primary/20 text-primary": "border-blue-500 dark:border-blue-400",
+    "bg-success/20 text-success": "border-emerald-500 dark:border-emerald-400",
+    "bg-dark/10 text-dark": "border-gray-400 dark:border-gray-500",
+    "bg-warning/20 text-warning": "border-amber-500 dark:border-amber-400",
+  };
+  return (
+    <div className={`card border-b-4 ${borderMap[bg] || "border-gray-400"} h-full`}>
+      <div className="p-5 h-full flex flex-col justify-between">
+        <div className="flex justify-between items-start">
+          <div>
+            <p className="text-sm text-gray-500 dark:text-gray-400 mb-1">{label}</p>
+            <h3 className="text-3xl font-bold text-gray-800 dark:text-gray-100">{value}</h3>
+          </div>
+          <div className={`w-14 h-14 rounded-2xl flex items-center justify-center ${bg}`}>
+            <i className={`${icon} text-2xl ${iconColor}`} />
+          </div>
         </div>
       </div>
     </div>
-  </div>
-);
+  );
+};
 
 // ─────────────────────────────────────────────────────────────
 // PAGINATION COMPONENT

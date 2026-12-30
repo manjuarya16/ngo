@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { PageBreadcrumb, Preloader } from "@/components";
 import { useVolunteerMasterStore } from "@/store/volunteerMasterStore";
 import {
@@ -74,6 +74,7 @@ export const getDynamicConfigs = (masters: VolunteerMaster[]) => {
 
 const VolunteerMasterApp = () => {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const {
     volunteerMasters,
     fetchAllVolunteerMaster: getAllVolunteerMasters,
@@ -83,7 +84,7 @@ const VolunteerMasterApp = () => {
 
   const [search, setSearch] = useState("");
   const [loading, setLoading] = useState(true);
-  const [openType, setOpenType] = useState<string | null>(null);
+  const [collapsedTypes, setCollapsedTypes] = useState<Set<string>>(new Set());
 
   const { can_add, can_update, can_delete } = useModuleAccess("volunteer-master-item");
 
@@ -94,7 +95,40 @@ const VolunteerMasterApp = () => {
       setLoading(false);
     };
     loadData();
-  }, []);
+  }, [getAllVolunteerMasters]);
+
+  useEffect(() => {
+    const typeFromUrl = searchParams.get("type");
+    if (typeFromUrl) {
+      setCollapsedTypes((prev) => {
+        const next = new Set(prev);
+        next.delete(typeFromUrl);
+        return next;
+      });
+    }
+  }, [searchParams]);
+
+  const allConfigs = getDynamicConfigs(volunteerMasters || []);
+
+  const toggleType = (key: string) => {
+    setCollapsedTypes((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) {
+        next.delete(key);
+      } else {
+        next.add(key);
+      }
+      return next;
+    });
+  };
+
+  const expandAll = () => {
+    setCollapsedTypes(new Set());
+  };
+
+  const collapseAll = () => {
+    setCollapsedTypes(new Set(allConfigs.map((c) => c.key)));
+  };
 
   const handleDeleteMaster = async (master: any) => {
     const res = await showConfirmDialog(
@@ -117,8 +151,6 @@ const VolunteerMasterApp = () => {
       return String(m.name || "").toLowerCase().includes(search.toLowerCase()) || 
              String(m.master_type || "").toLowerCase().includes(search.toLowerCase());
     });
-
-  const allConfigs = getDynamicConfigs(volunteerMasters || []);
 
   return (
     <>
@@ -144,6 +176,34 @@ const VolunteerMasterApp = () => {
                 <i className="mgc_search_line text-lg" />
               </span>
             </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={expandAll}
+                className="btn bg-dark/10 text-xs font-medium text-slate-700 hover:bg-dark hover:text-white dark:text-slate-200"
+              >
+                <i className="mgc_down_line me-1" />
+                Expand all
+              </button>
+              <button
+                type="button"
+                onClick={collapseAll}
+                className="btn bg-dark/10 text-xs font-medium text-slate-700 hover:bg-dark hover:text-white dark:text-slate-200"
+              >
+                <i className="mgc_up_line me-1" />
+                Collapse all
+              </button>
+              {can_add && (
+                <button
+                  type="button"
+                  onClick={() => navigate("/apps/volunteer-master/add")}
+                  className="btn bg-primary text-xs font-medium text-white hover:bg-primary-600"
+                >
+                  <i className="mgc_add_circle_line me-1 text-sm" />
+                  Add Option
+                </button>
+              )}
+            </div>
           </div>
 
           {loading ? (
@@ -157,7 +217,7 @@ const VolunteerMasterApp = () => {
                   // Auto-hide empty categories if searching, but show if matched
                   if (search && items.length === 0) return null;
 
-                  const isOpen = openType === config.key;
+                  const isOpen = search.trim() !== "" || !collapsedTypes.has(config.key);
 
                   return (
                   <div
@@ -167,10 +227,10 @@ const VolunteerMasterApp = () => {
                     <div
                       role="button"
                       tabIndex={0}
-                      onClick={() => setOpenType(isOpen ? null : config.key)}
+                      onClick={() => toggleType(config.key)}
                       onKeyDown={(e) =>
                         (e.key === "Enter" || e.key === " ") &&
-                        setOpenType(isOpen ? null : config.key)
+                        toggleType(config.key)
                       }
                       className={`flex cursor-pointer items-center gap-3 px-5 py-4 transition ${config.hoverBg}`}
                     >

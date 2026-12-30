@@ -10,14 +10,16 @@ export const useRoleStore = create<RoleStore>((set, get) => ({
   loading: false,
   error: null,
   selectedRole: null,
+  isSuperAdminMode: false,
 
-  fetchRoles: async () => {
-    if (get().roles.length > 0) return;
-    if (_rolesFlight) return _rolesFlight;
-    set({ loading: true });
+  fetchRoles: async (force = false, isSuperAdminMode = false) => {
+    if (!force && get().roles.length > 0 && get().isSuperAdminMode === isSuperAdminMode) return;
+    if (_rolesFlight && !force) return _rolesFlight;
+    set({ loading: true, isSuperAdminMode });
     _rolesFlight = (async () => {
       try {
-        const response = await API.get("/role/");
+        const url = isSuperAdminMode ? "/role/?superadmin=true" : "/role/";
+        const response = await API.get(url);
         if (response.data?.success) {
           set({ roles: response.data.data || [], error: null });
         } else {
@@ -52,11 +54,9 @@ export const useRoleStore = create<RoleStore>((set, get) => ({
     try {
       const response = await API.post("/role/create", roleData);
       if (response.data?.success) {
-        set((state) => ({
-          roles: [...state.roles, response.data.data],
-          error: null,
-        }));
+        await get().fetchRoles(true, get().isSuperAdminMode);
         handleSuccessResponse("Role", "created", null);
+        return response.data.data;
       } else {
         throw new Error(response.data?.message || "Failed to create role");
       }
@@ -64,6 +64,7 @@ export const useRoleStore = create<RoleStore>((set, get) => ({
       const message = error.response?.data?.message || error.message;
       set({ error: message });
       handleErrorResponse("Role", "create", error);
+      throw error;
     } finally {
       set({ loading: false });
     }
@@ -74,13 +75,9 @@ export const useRoleStore = create<RoleStore>((set, get) => ({
     try {
       const response = await API.put("/role/update", { id, ...roleData });
       if (response.data?.success) {
-        set((state) => ({
-          roles: state.roles.map((r) =>
-            r.id === id ? { ...r, id, ...roleData } : r,
-          ),
-          error: null,
-        }));
+        await get().fetchRoles(true, get().isSuperAdminMode);
         handleSuccessResponse("Role", "updated", null);
+        return response.data;
       } else {
         throw new Error(response.data?.message || "Failed to update role");
       }
@@ -88,6 +85,7 @@ export const useRoleStore = create<RoleStore>((set, get) => ({
       const message = error.response?.data?.message || error.message;
       set({ error: message });
       handleErrorResponse("Role", "update", error);
+      throw error;
     } finally {
       set({ loading: false });
     }
@@ -98,10 +96,7 @@ export const useRoleStore = create<RoleStore>((set, get) => ({
       set({ loading: true });
       const response = await API.delete(`/role/delete/${id}`);
       if (response.data?.success) {
-        set((state) => ({
-          roles: state.roles.filter((r) => r.id !== id),
-          error: null,
-        }));
+        await get().fetchRoles(true, get().isSuperAdminMode);
       } else {
         throw new Error(response.data?.message || "Failed to delete role");
       }

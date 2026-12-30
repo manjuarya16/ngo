@@ -94,18 +94,18 @@ const BranchCreate = () => {
         breadCrumbItems={["Branch Management", "Create Branch"]}
       />
 
-      <div className="card p-6">
-        {/* <div className="flex justify-between items-center mb-6">
-          <p className="card-title">Branch Information</p>
-          <div className="inline-flex items-center justify-center rounded-lg bg-slate-100 dark:bg-slate-700 w-9 h-9">
-            <i className="mgc_building_2_line"></i>
+      <form onSubmit={handleSubmit} className="space-y-6 pb-10">
+        <div className="bg-white dark:bg-gray-800 rounded-xl border border-gray-200/80 dark:border-gray-700 shadow-sm p-6 space-y-5">
+          <div className="flex items-center gap-2 pb-3 border-b border-gray-100 dark:border-gray-700">
+            <i className="mgc_building_2_line text-primary text-lg"></i>
+            <h6 className="font-bold text-sm uppercase tracking-wider text-gray-800 dark:text-gray-200">
+              Branch Information
+            </h6>
           </div>
-        </div> */}
 
-        <form onSubmit={handleSubmit}>
-          <div className="grid md:grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
             <div>
-              <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+              <label className="block text-sm font-semibold text-gray-700 dark:text-gray-200 mb-1.5">
                 Branch Name <span className="text-red-500">*</span>
               </label>
               <input
@@ -113,14 +113,14 @@ const BranchCreate = () => {
                 name="name"
                 value={formData.name}
                 onChange={handleChange}
-                className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-primary dark:bg-slate-700 dark:border-slate-600"
+                className="form-input w-full"
                 required
-                placeholder="Enter branch name"
+                placeholder="e.g. Headquarters / Mumbai Branch"
               />
             </div>
 
             <div>
-              <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+              <label className="block text-sm font-semibold text-gray-700 dark:text-gray-200 mb-1.5">
                 Branch Code
               </label>
               <input
@@ -128,44 +128,50 @@ const BranchCreate = () => {
                 name="code"
                 value={formData.code || ""}
                 disabled
-                className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-primary dark:bg-slate-700 dark:border-slate-600 bg-gray-100 dark:bg-slate-800 cursor-not-allowed"
-                placeholder="Auto-generated from branch name"
+                className="form-input w-full bg-gray-50 dark:bg-gray-900/50 font-mono text-primary font-bold cursor-not-allowed opacity-90"
+                placeholder="Auto-generated"
               />
             </div>
 
             <div className="md:col-span-2">
-              <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
-                Location
+              <label className="block text-sm font-semibold text-gray-700 dark:text-gray-200 mb-1.5">
+                Location / City
               </label>
               <input
                 type="text"
                 name="location"
                 value={formData.location || ""}
                 onChange={handleChange}
-                className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-primary dark:bg-slate-700 dark:border-slate-600"
-                placeholder="Enter branch location"
+                className="form-input w-full"
+                placeholder="e.g. 123 Business District, Central City"
               />
             </div>
           </div>
+        </div>
 
-          <div className="flex justify-start gap-3 mt-6">
-            <button
-              type="submit"
-              disabled={loading}
-              className="inline-flex items-center rounded-md border border-transparent bg-green-500 px-4 py-2 text-sm font-medium text-white shadow-sm hover:bg-green-600 disabled:opacity-50"
-            >
-              {loading ? "Creating..." : "Create"}
-            </button>
+        {/* Action Buttons Bar */}
+        <div className="bg-white dark:bg-gray-800 rounded-xl border border-gray-200/80 dark:border-gray-700 shadow-sm p-6">
+          <div className="flex items-center justify-end gap-3">
             <button
               type="button"
               onClick={() => navigate("/management/branches")}
-              className="inline-flex items-center rounded-md border border-transparent bg-gray-400 px-4 py-2 text-sm font-medium text-white shadow-sm hover:bg-gray-500"
+              className="px-6 py-2.5 rounded-xl border border-gray-300 dark:border-gray-600 text-sm font-semibold text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-gray-700 transition shadow-2xs"
             >
               Cancel
             </button>
+            <button
+              type="submit"
+              disabled={loading}
+              className="px-8 py-2.5 rounded-xl text-sm font-semibold text-white bg-primary hover:bg-primary/90 transition shadow-sm disabled:opacity-60 flex items-center gap-2"
+            >
+              {loading && (
+                <div className="animate-spin rounded-full h-4 w-4 border-2 border-white border-t-transparent"></div>
+              )}
+              <span>Create Branch</span>
+            </button>
           </div>
-        </form>
-      </div>
+        </div>
+      </form>
     </>
   );
 };

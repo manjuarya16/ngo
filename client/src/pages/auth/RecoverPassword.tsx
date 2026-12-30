@@ -307,12 +307,17 @@ const RecoverPassword = () => {
                     value: 6,
                     message: "Password must be at least 6 characters",
                   },
+                  maxLength: {
+                    value: 50,
+                    message: "Password cannot exceed 50 characters",
+                  },
                 }}
                 render={({ field }) => (
                   <input
                     {...field}
                     type="password"
-                    placeholder="Enter new password"
+                    maxLength={50}
+                    placeholder="Enter new password (6-50 characters)"
                     className={`form-input w-full px-4 py-2 border rounded-lg transition ${
                       passwordErrors.new_password
                         ? "border-red-500 focus:outline-none focus:ring-2 focus:ring-red-500"
@@ -339,6 +344,7 @@ const RecoverPassword = () => {
               )}
               {newPasswordValue &&
                 newPasswordValue.length >= 6 &&
+                newPasswordValue.length <= 50 &&
                 !passwordErrors.new_password && (
                   <p className="mt-2 text-sm text-green-500 flex items-center">
                     <svg
@@ -366,11 +372,16 @@ const RecoverPassword = () => {
                 control={passwordControl}
                 rules={{
                   required: "Please confirm your password",
+                  maxLength: {
+                    value: 50,
+                    message: "Password cannot exceed 50 characters",
+                  },
                 }}
                 render={({ field }) => (
                   <input
                     {...field}
                     type="password"
+                    maxLength={50}
                     placeholder="Confirm new password"
                     className={`form-input w-full px-4 py-2 border rounded-lg transition ${
                       passwordErrors.confirm_password

@@ -29,11 +29,31 @@ import beneficiaryReportRouter from "./beneficiaryReportRoutes";
 import financeRouter from "./financeRoute";
 import emailTemplateRouter from "./emailTemplateRoutes";
 import smtpRouter from "./smtpRoutes";
+import adminRouter from "./adminRoute";
+import adminAuthRouter from "./adminAuthRoute";
+import subscriptionRouter from "./subscriptionRoute";
+import demoRouter from "./demoRoute";
+import webhookRouter from "./webhookRoute";
 
 const apiRouter = Router();
 
+// Public Webhooks
+apiRouter.use("/webhooks", webhookRouter);
+
 // Auth routes (public - no authentication required)
 apiRouter.use("/", authRouter);
+
+// Public Demo Booking & Trial
+apiRouter.use("/", demoRouter);
+
+// Subscription & Razorpay routes
+apiRouter.use("/subscription", subscriptionRouter);
+
+// Super Admin Auth routes (public)
+apiRouter.use("/admin", adminAuthRouter);
+
+// Super Admin Protected routes (requires JWT authentication + checkSuperAdmin)
+apiRouter.use("/admin", adminRouter);
 
 // Protected routes (requires JWT authentication)
 apiRouter.use("/common", commonRouter);

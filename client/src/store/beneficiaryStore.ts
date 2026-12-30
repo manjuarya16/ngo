@@ -131,7 +131,6 @@ export const beneficiaryService = {
       delete payload.date_of_birth;
       delete payload.gender;
       delete payload.id_type;
-      delete payload.id_number;
       delete payload.blood_group;
       delete payload.marital_status;
       delete payload.caste_category;

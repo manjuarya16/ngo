@@ -701,300 +701,246 @@ const BeneficiaryCreate = () => {
           beneficiaryId ? "Edit" : "Create",
         ]}
       />
+      <div className="space-y-6 mt-6 pb-10">
+        {/* Multi-Tab Container */}
+        <div className="bg-white dark:bg-gray-800 rounded-xl border border-gray-200/80 dark:border-gray-700 shadow-sm overflow-hidden">
+          {/* Tab Navigation */}
+          <div className="flex flex-wrap border-b border-gray-200/80 dark:border-gray-700 px-6 pt-3 bg-white dark:bg-gray-800 gap-1">
+            {tabs.map((tab) => {
+              const isTabDisabled =
+                tab.id > 0 && !beneficiaryIdForDetails && !beneficiaryId;
+              const isCurrent = currentTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={async () => {
+                    if (isLoading || isSavingTab) return;
+                    if (tab.id === currentTab) return;
 
-      <div className="grid lg:grid-cols-4 gap-6 mt-6">
-        {/* LEFT SIDE - Icon */}
-        <div className="col-span-1">
-          <div className="card p-6">
-            <div className="flex justify-between items-center mb-4">
-              {/* <h4 className="card-title">
-                {isOrg ? "Organization" : "Beneficiary"}
-              </h4> */}
-            </div>
-
-            <div className="bg-gray-100 dark:bg-gray-800 rounded h-40 overflow-hidden flex items-center justify-center">
-              {beneficiaryData.personalInfo.photo_url ? (
-                <img
-                  src={beneficiaryData.personalInfo.photo_url}
-                  alt="Beneficiary"
-                  className="object-contain w-full h-full"
-                />
-              ) : (
-                <i className="mgc_user_3_line text-8xl text-gray-400"></i>
-              )}
-            </div>
-          </div>
-        </div>
-
-        {/* RIGHT SIDE - Form */}
-        <div className="lg:col-span-3">
-          <div className="card p-6">
-            <div className="flex justify-between items-center mb-6">
-              <p className="card-title">
-                {beneficiaryId
-                  ? isOrg
-                    ? "Edit Organization"
-                    : "Edit Beneficiary"
-                  : isOrg
-                    ? "Create Organization"
-                    : "Create Beneficiary"}
-              </p>
-            </div>
-
-            {/* Tab Navigation */}
-            <div className="flex flex-wrap border-b">
-              {tabs.map((tab) => {
-                const isTabDisabled =
-                  tab.id > 0 && !beneficiaryIdForDetails && !beneficiaryId;
-                return (
-                  <button
-                    key={tab.id}
-                    onClick={async () => {
-                      if (isLoading || isSavingTab) return;
-                      if (tab.id === currentTab) return;
-
-                      if (isTabDisabled) {
-                        setIsSavingTab(true);
-                        try {
-                          const saved = await savePersonalInfoTab();
-                          if (saved) {
-                            setCurrentTab(tab.id);
-                          }
-                        } finally {
-                          setIsSavingTab(false);
+                    if (isTabDisabled) {
+                      setIsSavingTab(true);
+                      try {
+                        const saved = await savePersonalInfoTab();
+                        if (saved) {
+                          setCurrentTab(tab.id);
                         }
+                      } finally {
+                        setIsSavingTab(false);
+                      }
+                      return;
+                    }
+                    setCurrentTab(tab.id);
+                  }}
+                  className={`flex items-center gap-2 px-4 py-3 text-xs sm:text-sm font-semibold border-b-2 transition-all rounded-t-xl relative ${
+                    isTabDisabled
+                      ? "border-transparent text-gray-400 dark:text-gray-600 cursor-not-allowed opacity-60"
+                      : isCurrent
+                        ? "border-primary text-primary bg-white dark:bg-gray-800 shadow-2xs -mb-px"
+                        : "border-transparent text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white"
+                  }`}
+                >
+                  <i className={`${tab.icon} text-base`}></i>
+                  <span>{tab.label}</span>
+                  {savedTabs.has(tab.id) && (
+                    <i className="mgc_check_circle_fill text-green-500 text-xs ml-0.5"></i>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+          
+          {/* Tab Content */}
+          <div className="p-6">
+            {isLoading ? (
+              <div className="flex justify-center items-center py-16">
+                <div className="animate-spin rounded-full h-8 w-8 border-2 border-primary border-t-transparent"></div>
+              </div>
+            ) : (
+              <>
+                {currentTab === 0 && (
+                  <PersonalInfoTab
+                    data={beneficiaryData.personalInfo}
+                    onUpdate={updatePersonalInfo}
+                    errors={errors}
+                    onClearError={clearError}
+                  />
+                )}
+
+                {currentTab === 1 && (
+                  <FamilyDetailsTab
+                    members={beneficiaryData.familyMembers}
+                    onAddMember={addFamilyMember}
+                    onUpdateMember={handleUpdateFamilyMember}
+                    onDeleteMember={handleDeleteFamilyMember}
+                    entityType={isOrg ? "Organization" : "Person"}
+                  />
+                )}
+
+                {currentTab === 2 && (
+                  <DocumentTab
+                    documents={beneficiaryData.documents}
+                    onAddDocument={addDocument}
+                    onUpdateDocument={handleUpdateDocument}
+                    onDeleteDocument={handleDeleteDocument}
+                  />
+                )}
+
+                {currentTab === 3 && (
+                  <EducationTab
+                    items={beneficiaryData.educationDetails}
+                    onAddEducation={handleAddEducationDetails}
+                    onUpdateEducation={handleUpdateEducationDetails}
+                    onDeleteEducation={handleDeleteEducationDetails}
+                  />
+                )}
+
+                {currentTab === 4 && (
+                  <BankDetailsTab
+                    items={beneficiaryData.bankDetails}
+                    onAddBankDetail={handleAddBankDetails}
+                    onUpdateBankDetail={handleUpdateBankDetails}
+                    onDeleteBankDetail={handleDeleteBankDetails}
+                  />
+                )}
+
+                {currentTab === 5 && (
+                  <ProgramEnrollmentTab
+                    enrollments={beneficiaryData.programEnrollments || []}
+                    projects={projects || []}
+                    programs={dropdowns.programs || []}
+                    volunteers={dropdowns.volunteers || []}
+                    onAdd={async (draft: any) => {
+                      let effectiveBeneficiaryId = beneficiaryIdForDetails;
+                      if (!effectiveBeneficiaryId) {
+                        const saved = await savePersonalInfoTab();
+                        effectiveBeneficiaryId =
+                          typeof saved === "number"
+                            ? saved
+                            : beneficiaryIdForDetails;
+                      }
+                      if (!effectiveBeneficiaryId) {
+                        showErrorAlert(
+                          "Error",
+                          `Please save ${isOrg ? "Organization Info" : "Personal Info"} first`,
+                        );
                         return;
                       }
-                      setCurrentTab(tab.id);
+                      try {
+                        const payload = {
+                          ...draft,
+                          beneficiary_id: effectiveBeneficiaryId,
+                        };
+                        const created =
+                          await beneficiaryService.createProgramEnrollment(
+                            payload,
+                          );
+                        if (created && created.id) {
+                          addProgramEnrollment(created);
+                        } else {
+                          addProgramEnrollment(draft);
+                        }
+                      } catch (err) {
+                        handleErrorResponse(
+                          "Program Enrollments",
+                          "create",
+                          err,
+                        );
+                      }
                     }}
-                    className={`flex items-center gap-2 px-6 py-4 font-medium transition relative ${
-                      isTabDisabled
-                        ? "opacity-50 cursor-not-allowed text-gray-400"
-                        : currentTab === tab.id
-                          ? "text-primary border-b-2 border-primary"
-                          : "text-gray-600 hover:text-primary"
-                    }`}
-                  >
-                    <i className={`${tab.icon} text-lg`}></i>
-                    {tab.label}
-                    {savedTabs.has(tab.id) && (
-                      <span className="absolute top-2 right-2">
-                        <i className="mgc_check_circle_line text-green-600 text-sm"></i>
-                      </span>
-                    )}
-                  </button>
-                );
-              })}
-            </div>
-            
-            {/* Tab Content */}
-            <div className="p-6">
-              {isLoading ? (
-                <div className="flex justify-center items-center py-12">
-                  <div className="animate-spin rounded-full h-8 w-8 border-t-2 border-b-2 border-primary"></div>
-                </div>
-              ) : (
-                <>
-                  {currentTab === 0 && (
-                    <PersonalInfoTab
-                      data={beneficiaryData.personalInfo}
-                      onUpdate={updatePersonalInfo}
-                      errors={errors}
-                      onClearError={clearError}
-                    />
-                  )}
-
-                  {currentTab === 1 && (
-                    <FamilyDetailsTab
-                      members={beneficiaryData.familyMembers}
-                      onAddMember={addFamilyMember}
-                      onUpdateMember={handleUpdateFamilyMember}
-                      onDeleteMember={handleDeleteFamilyMember}
-                      entityType={isOrg ? "Organization" : "Person"}
-                    />
-                  )}
-
-                  {currentTab === 2 && (
-                    <DocumentTab
-                      documents={beneficiaryData.documents}
-                      onAddDocument={addDocument}
-                      onUpdateDocument={handleUpdateDocument}
-                      onDeleteDocument={handleDeleteDocument}
-                    />
-                  )}
-
-                  {currentTab === 3 && (
-                    <EducationTab
-                      items={beneficiaryData.educationDetails}
-                      onAddEducation={handleAddEducationDetails}
-                      onUpdateEducation={handleUpdateEducationDetails}
-                      onDeleteEducation={handleDeleteEducationDetails}
-                    />
-                  )}
-
-                  {currentTab === 4 && (
-                    <BankDetailsTab
-                      items={beneficiaryData.bankDetails}
-                      onAddBankDetail={handleAddBankDetails}
-                      onUpdateBankDetail={handleUpdateBankDetails}
-                      onDeleteBankDetail={handleDeleteBankDetails}
-                    />
-                  )}
-
-                  {currentTab === 5 && (
-                    <ProgramEnrollmentTab
-                      enrollments={beneficiaryData.programEnrollments || []}
-                      projects={projects || []}
-                      programs={dropdowns.programs || []}
-                      volunteers={dropdowns.volunteers || []}
-                      onAdd={async (draft: any) => {
-                        // ensure beneficiary saved when adding
-                        let effectiveBeneficiaryId = beneficiaryIdForDetails;
-                        if (!effectiveBeneficiaryId) {
-                          const saved = await savePersonalInfoTab();
-                          effectiveBeneficiaryId =
-                            typeof saved === "number"
-                              ? saved
-                              : beneficiaryIdForDetails;
-                        }
-                        if (!effectiveBeneficiaryId) {
-                          showErrorAlert(
-                            "Error",
-                            `Please save ${isOrg ? "Organization Info" : "Personal Info"} first`,
-                          );
-                          return;
-                        }
+                    onUpdate={async (index: number, updated: any) => {
+                      if (updated.id) {
                         try {
-                          const created =
-                            await beneficiaryService.createProgramEnrollment({
-                              ...draft,
-                              project_id: String(draft.project_id),
-                              program_id: draft.program_id
-                                ? String(draft.program_id)
-                                : undefined,
-                              beneficiary_id: effectiveBeneficiaryId,
-                            });
-                          addProgramEnrollment(
-                            created && created.id
-                              ? created
-                              : {
-                                  ...draft,
-                                  id:
-                                    created && created.id
-                                      ? created.id
-                                      : undefined,
-                                },
+                          await beneficiaryService.updateProgramEnrollment(
+                            updated.id,
+                            updated,
                           );
-                        } catch (err: any) {
-                          if (err?.response?.data?.errors) throw err;
-                          handleErrorResponse(
-                            "Program Enrollments",
-                            "create",
-                            err,
-                          );
-                        }
-                      }}
-                      onUpdate={async (index: number, data: any) => {
-                        try {
-                          const payload = {
-                            ...data,
-                            project_id: String(data.project_id),
-                            program_id: data.program_id
-                              ? String(data.program_id)
-                              : undefined,
-                          };
-                          if (data.id) {
-                            await beneficiaryService.updateProgramEnrollment(
-                              data.id,
-                              payload,
-                            );
-                            updateProgramEnrollment(index, payload);
-                          } else {
-                            const created =
-                              await beneficiaryService.createProgramEnrollment(
-                                payload,
-                              );
-                            updateProgramEnrollment(
-                              index,
-                              created && created.id ? created : payload,
-                            );
-                          }
-                        } catch (err: any) {
-                          if (err?.response?.data?.errors) throw err;
+                        } catch (err) {
                           handleErrorResponse(
                             "Program Enrollments",
                             "update",
                             err,
                           );
+                          return;
                         }
-                      }}
-                      onDelete={async (index: number) => {
-                        const item = (beneficiaryData.programEnrollments || [])[
-                          index
-                        ];
-                        if (item?.id) {
-                          try {
-                            await beneficiaryService.deleteProgramEnrollment(
-                              item.id,
-                            );
-                          } catch (err) {
-                            handleErrorResponse(
-                              "Program Enrollments",
-                              "delete",
-                              err,
-                            );
-                            return;
-                          }
+                      }
+                      updateProgramEnrollment(index, updated);
+                    }}
+                    onDelete={async (index: number) => {
+                      const enrollment =
+                        beneficiaryData.programEnrollments?.[index];
+                      if (enrollment && enrollment.id) {
+                        try {
+                          await beneficiaryService.deleteProgramEnrollment(
+                            enrollment.id,
+                          );
+                        } catch (err) {
+                          handleErrorResponse(
+                            "Program Enrollments",
+                            "delete",
+                            err,
+                          );
+                          return;
                         }
-                        deleteProgramEnrollment(index);
-                      }}
-                    />
-                  )}
+                      }
+                      deleteProgramEnrollment(index);
+                    }}
+                  />
+                )}
 
-                  {/* Navigation Buttons */}
-                  <div className="flex justify-between mt-8">
-                    <div className="flex gap-3">
-                      <button
-                        onClick={handlePrevious}
-                        disabled={currentTab === 0}
-                        className="inline-flex items-center rounded-md border border-transparent bg-gray-400 px-4 py-2 text-sm font-medium text-white shadow-sm hover:bg-gray-500 disabled:opacity-50"
-                      >
-                        <i className="mgc_arrow_left_line me-2"></i> Previous
-                      </button>
-                    </div>
+                {/* Navigation Buttons */}
+                <div className="flex items-center justify-between mt-8 pt-5 border-t border-gray-100 dark:border-gray-700">
+                  <div>
+                    <button
+                      type="button"
+                      onClick={handlePrevious}
+                      disabled={currentTab === 0}
+                      className="px-5 py-2.5 rounded-xl border border-gray-300 dark:border-gray-600 text-sm font-semibold text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-gray-700 transition shadow-2xs disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-1.5"
+                    >
+                      <i className="mgc_arrow_left_line text-base"></i>
+                      <span>Previous</span>
+                    </button>
+                  </div>
 
-                    <div className="flex gap-3">
+                  <div className="flex items-center gap-3">
+                    <button
+                      type="button"
+                      onClick={() => navigate("/apps/beneficiary")}
+                      className="px-6 py-2.5 rounded-xl border border-gray-300 dark:border-gray-600 text-sm font-semibold text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-gray-700 transition shadow-2xs"
+                    >
+                      Cancel
+                    </button>
+                    {currentTab === tabs.length - 1 ? (
                       <button
                         type="button"
-                        onClick={() => navigate("/apps/beneficiary")}
-                        className="inline-flex items-center rounded-md border border-transparent bg-gray-400 px-4 py-2 text-sm font-medium text-white shadow-sm hover:bg-gray-500"
+                        onClick={handleFinish}
+                        disabled={isSubmitting || isSavingTab}
+                        className="px-8 py-2.5 rounded-xl text-sm font-semibold text-white bg-primary hover:bg-primary/90 transition shadow-sm disabled:opacity-60 flex items-center gap-2"
                       >
-                        Cancel
+                        {isSavingTab && (
+                          <div className="animate-spin rounded-full h-4 w-4 border-2 border-white border-t-transparent"></div>
+                        )}
+                        <i className="mgc_check_line text-base"></i>
+                        <span>Save & Finish</span>
                       </button>
-                      {currentTab === tabs.length - 1 ? (
-                        <button
-                          onClick={handleFinish}
-                          disabled={isSubmitting || isSavingTab}
-                          className="inline-flex items-center rounded-md border border-transparent bg-green-500 px-4 py-2 text-sm font-medium text-white shadow-sm hover:bg-green-600 disabled:opacity-50"
-                        >
-                          <i className="mgc_check_line me-2"></i>
-                          {isSavingTab ? "Saving..." : "Save & Finish"}
-                        </button>
-                      ) : (
-                        <button
-                          onClick={handleNext}
-                          disabled={isSavingTab}
-                          className="inline-flex items-center rounded-md border border-transparent bg-green-500 px-4 py-2 text-sm font-medium text-white shadow-sm hover:bg-green-600 disabled:opacity-50"
-                        >
-                          {isSavingTab ? "Saving..." : "Save & Next"}{" "}
-                          <i className="mgc_arrow_right_line ms-2"></i>
-                        </button>
-                      )}
-                    </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={handleNext}
+                        disabled={isSavingTab}
+                        className="px-8 py-2.5 rounded-xl text-sm font-semibold text-white bg-primary hover:bg-primary/90 transition shadow-sm disabled:opacity-60 flex items-center gap-2"
+                      >
+                        {isSavingTab && (
+                          <div className="animate-spin rounded-full h-4 w-4 border-2 border-white border-t-transparent"></div>
+                        )}
+                        <span>Save & Next</span>
+                        <i className="mgc_arrow_right_line text-base"></i>
+                      </button>
+                    )}
                   </div>
-                </>
-              )}
-            </div>
+                </div>
+              </>
+            )}
           </div>
         </div>
       </div>

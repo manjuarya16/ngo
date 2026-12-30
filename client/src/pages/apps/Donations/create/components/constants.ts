@@ -2,7 +2,7 @@ import type { Donation } from "@/interface/donationInterface";
 
 export const TABS = [
   { id: 0, label: "Donations & Payments", icon: "mgc_gift_line" },
-  { id: 1, label: "Receipts & Reports", icon: "mgc_receipt_line" },
+  { id: 1, label: "Receipts & Reports", icon: "mgc_bill_line" },
 ];
 
 export const PAYMENT_MODES = [

@@ -11,13 +11,14 @@ import { changeHTMLAttribute } from "../utils/layout";
 import { Preloader } from "../components";
 import useRoleStore from "../store/roleStore";
 import useAccessManagementStore from "../store/accessManagementStore";
+import useOrganizationStore from "../store/organizationStore";
+import { Link } from "react-router-dom";
+import { getEffectiveUser } from "../lib/superAdminToken";
 
-// code splitting and lazy loading
-// https://blog.logrocket.com/lazy-loading-components-in-react-16-6-6cea535c0b52
-const Topbar = React.lazy(() => import("./Topbar"));
-const LeftSideBar = React.lazy(() => import("./LeftSideBar"));
-const Footer = React.lazy(() => import("./Footer"));
-const RightSideBar = React.lazy(() => import("./RightSideBar"));
+import Topbar from "./Topbar";
+import LeftSideBar from "./LeftSideBar";
+import Footer from "./Footer";
+import RightSideBar from "./RightSideBar";
 
 const loading = () => <div />;
 
@@ -32,25 +33,49 @@ const VerticalLayout = ({ children }: VerticalLayoutProps) => {
   const { roles, fetchRoles } = useRoleStore();
   const { fetchUserAccess } = useAccessManagementStore();
 
+  // Detect super admin mode EARLY — needed by useEffect hooks below
+  const isSuperAdmin = !!sessionStorage.getItem("super_admin_session") || window.location.pathname.startsWith("/admin");
+
+  const { organization, getOrganization } = useOrganizationStore();
+  const effectiveUser = getEffectiveUser(user);
+
+  // Determine if logged-in user is an Organization Admin / Owner
+  const isOrgAdmin = React.useMemo(() => {
+    if (!effectiveUser) return false;
+    const u = effectiveUser as any;
+    if (Number(u.id) === 0) return true;
+    if (u.is_super_admin && !u.role_id) return true;
+    if (Number(u.role_id) === 1) return true;
+    const directRoleName = String(u.role_name ?? u.role ?? "").toLowerCase().trim();
+    if (directRoleName === "admin" || directRoleName === "super admin") return true;
+    if (roles.length > 0) {
+      const userRole = roles.find((r) => Number(r.id) === Number(u.role_id));
+      const roleName = userRole?.name?.toLowerCase().trim() || "";
+      if (roleName === "admin" || roleName === "super admin") return true;
+    }
+    const rawOrg = (organization as any)?.raw || organization;
+    if (rawOrg?.email && u.email && String(rawOrg.email).toLowerCase().trim() === String(u.email).toLowerCase().trim()) {
+      return true;
+    }
+    return false;
+  }, [roles, effectiveUser, organization]);
+
   // Fetch roles once on mount so isAdmin resolves correctly everywhere
   useEffect(() => {
-    if (user?.role_id && roles.length === 0) {
-      fetchRoles();
+    if (effectiveUser?.role_id && roles.length === 0) {
+      // On admin panel pages, use super admin mode for fetching roles
+      // to avoid checkAuth org-membership validation failing for SA users
+      fetchRoles(false, isSuperAdmin);
     }
-  }, [user?.role_id, roles.length, fetchRoles]);
+  }, [effectiveUser, roles.length, fetchRoles, isSuperAdmin]);
 
   // Once roles are loaded, fetch userAccess for non-admin users
   useEffect(() => {
-    if (!user?.role_id || roles.length === 0) return;
-    const isAdmin =
-      Number(user.role_id) === 1 ||
-      (roles.find((r) => Number(r.id) === Number(user.role_id))
-        ?.name?.toLowerCase()
-        .includes("admin") ?? false);
-    if (!isAdmin) {
-      fetchUserAccess(Number(user.role_id));
+    if (!effectiveUser?.role_id || roles.length === 0) return;
+    if (!isOrgAdmin) {
+      fetchUserAccess(Number(effectiveUser.role_id));
     }
-  }, [user?.role_id, roles, fetchUserAccess]);
+  }, [effectiveUser, roles, isOrgAdmin, fetchUserAccess]);
 
   const {
     layoutTheme,
@@ -110,6 +135,55 @@ const VerticalLayout = ({ children }: VerticalLayoutProps) => {
   const isCondensed = sideBarType === layoutConstants.SideBarType.LEFT_SIDEBAR_TYPE_SMALL;
   const isLight = sideBarTheme === layoutConstants.SideBarTheme.LEFT_SIDEBAR_THEME_LIGHT;
 
+  const isImpersonating = sessionStorage.getItem("impersonation_active") === "true";
+  const impersonatedOrgName = sessionStorage.getItem("impersonated_org_name") || "Organization";
+
+  const handleExitImpersonation = () => {
+    sessionStorage.removeItem("impersonation_active");
+    sessionStorage.removeItem("impersonated_org_name");
+    sessionStorage.removeItem("impersonated_org_slug");
+    sessionStorage.removeItem("token");
+    sessionStorage.removeItem("authToken");
+    sessionStorage.removeItem("app_user");
+    document.cookie = "authToken=; path=/; max-age=0";
+    document.cookie = "token=; path=/; max-age=0";
+    localStorage.removeItem("auth_token");
+    localStorage.removeItem("user");
+    localStorage.removeItem("auth-store");
+
+    // Redirect to super admin on root host
+    const protocol = window.location.protocol;
+    const port = window.location.port ? `:${window.location.port}` : "";
+    const host = window.location.hostname;
+    let adminUrl = "/admin/organizations";
+    if (host.includes(".localhost")) {
+      adminUrl = `${protocol}//localhost${port}/admin/organizations`;
+    } else {
+      const parts = host.split(".");
+      if (parts.length > 2) {
+        const rootDomain = parts.slice(1).join(".");
+        adminUrl = `${protocol}//${rootDomain}${port}/admin/organizations`;
+      }
+    }
+
+    window.location.href = adminUrl;
+  };
+
+  useEffect(() => {
+    if (isImpersonating && !organization) {
+      getOrganization();
+    }
+  }, [isImpersonating, organization, getOrganization]);
+
+  const rawOrg = (organization as any)?.raw || organization;
+
+  const orgExpiryDate = rawOrg?.subscription_expiry_date ? new Date(rawOrg.subscription_expiry_date) : null;
+  const now = new Date();
+  const daysRemaining = orgExpiryDate ? Math.ceil((orgExpiryDate.getTime() - now.getTime()) / (1000 * 60 * 60 * 24)) : null;
+
+  const isTrial = rawOrg?.subscription_status === "Trial" || rawOrg?.plan_code === "free_trial";
+  const isExpired = rawOrg?.subscription_status === "Expired" || rawOrg?.status === false || (orgExpiryDate && orgExpiryDate < now);
+
   return (
     <>
       <Suspense fallback={loading()}>
@@ -119,6 +193,56 @@ const VerticalLayout = ({ children }: VerticalLayoutProps) => {
           </Suspense>
 
           <div className="page-content">
+            {isImpersonating && (
+              <div className="bg-amber-600 text-white px-4 py-2.5 text-sm font-medium flex items-center justify-between shadow-md sticky top-0 z-50">
+                <div className="flex items-center gap-2">
+                  <i className="mgc_key_1_line text-lg animate-pulse text-amber-200"></i>
+                  <span>
+                    <strong className="text-amber-100">Super Admin Impersonation Mode:</strong> Currently managing <u>{impersonatedOrgName}</u>.
+                  </span>
+                </div>
+                <button
+                  onClick={handleExitImpersonation}
+                  className="bg-white text-amber-900 px-3 py-1 rounded shadow text-xs font-bold hover:bg-amber-50 hover:shadow-lg transition flex items-center gap-1.5 cursor-pointer"
+                >
+                  <i className="mgc_close_circle_line text-sm"></i> Exit Impersonation
+                </button>
+              </div>
+            )}
+
+            {!isSuperAdmin && !isImpersonating && isOrgAdmin && isExpired && (
+              <div className="bg-gradient-to-r from-rose-600 to-red-700 text-white px-4 py-2 text-xs sm:text-sm font-medium flex items-center justify-between shadow-md sticky top-0 z-40">
+                <div className="flex items-center gap-2">
+                  <i className="mgc_alert_line text-lg animate-bounce text-red-200"></i>
+                  <span>
+                    <strong>Subscription Expired:</strong> Your trial / subscription period has ended. Upgrade to continue without interruption.
+                  </span>
+                </div>
+                <Link
+                  to="/subscription"
+                  className="bg-white text-rose-800 px-3 py-1 rounded-lg shadow-xs text-xs font-bold hover:bg-rose-50 transition whitespace-nowrap"
+                >
+                  Upgrade Now &rarr;
+                </Link>
+              </div>
+            )}
+
+            {!isSuperAdmin && !isImpersonating && isOrgAdmin && !isExpired && isTrial && (
+              <div className="bg-gradient-to-r from-indigo-700 via-primary to-indigo-800 text-white px-4 py-2 text-xs sm:text-sm font-medium flex items-center justify-between shadow-md sticky top-0 z-40">
+                <div className="flex items-center gap-2">
+                  <i className="mgc_flashlight_line text-lg text-amber-300"></i>
+                  <span>
+                    <strong>Free Trial Active:</strong> {daysRemaining !== null && daysRemaining >= 0 ? `${daysRemaining} days remaining` : "Trial period"}. Upgrade anytime with zero data loss.
+                  </span>
+                </div>
+                <Link
+                  to="/subscription"
+                  className="bg-amber-400 text-slate-900 px-3 py-1 rounded-lg shadow-xs text-xs font-bold hover:bg-amber-300 transition whitespace-nowrap"
+                >
+                  Choose Plan &rarr;
+                </Link>
+              </div>
+            )}
 
             <Suspense fallback={loading()}>
               <Topbar />

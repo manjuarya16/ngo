@@ -238,9 +238,9 @@ const ProjectFunds = () => {
 
             {pageRows.length ? (
               <div className="mt-8 space-y-4">
-                {pageRows.map((row) => (
+                {pageRows.map((row, idx) => (
                   <div
-                    key={row.donation_id}
+                    key={`${row.donation_id}-${row.donation_no || idx}`}
                     className="flex flex-wrap items-center justify-between gap-4 rounded-lg border border-slate-200 p-4 transition hover:border-primary/40 hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-900/40"
                   >
                     <div className="min-w-0">

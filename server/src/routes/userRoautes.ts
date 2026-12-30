@@ -16,9 +16,15 @@ userRouter.get("/", jwtAuth, checkAuth, (req: Request, res: Response) => {
   userService.getUsers(req, res);
 });
 
-userRouter.post("/add", validateCreateUser, (req: Request, res: Response) => {
-  userService.addUser(req, res);
-});
+userRouter.post(
+  "/add",
+  jwtAuth,
+  checkAuth,
+  validateCreateUser,
+  (req: Request, res: Response) => {
+    userService.addUser(req, res);
+  },
+);
 
 userRouter.put(
   "/update/",
@@ -53,6 +59,15 @@ userRouter.get(
   validateIdParam,
   (req: Request, res: Response) => {
     userService.getUserById(req, res);
+  },
+);
+
+userRouter.put(
+  "/change-password",
+  jwtAuth,
+  checkAuth,
+  (req: Request, res: Response) => {
+    userService.changePassword(req, res);
   },
 );
 

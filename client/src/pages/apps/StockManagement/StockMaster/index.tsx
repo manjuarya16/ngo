@@ -160,6 +160,14 @@ const StockEntryTypeBadge = ({ type }: { type?: string | number | null }) => {
   return <span className="text-xs text-gray-400">—</span>;
 };
 
+const isFinanceMaster = (item?: { consumable_type?: any; type_name?: string } | null) => {
+  if (!item) return false;
+  const t = String(item.consumable_type || "").trim().toLowerCase();
+  if (t === "3" || t === "finance") return true;
+  const name = (item.type_name || "").toLowerCase();
+  return name.includes("finance") || name.includes("monetory");
+};
+
 const CodePill = ({ code }: { code?: string }) => {
   if (!code) return null;
   return (
@@ -335,7 +343,10 @@ const MasterForm = ({
       status: normalizeStatusValue(item.status),
       unit: item.unit || "",
       location: item.location || "",
-      opening_quantity: item.opening_quantity ?? "",
+      opening_quantity:
+        item.opening_quantity !== null && item.opening_quantity !== undefined
+          ? String(Number(item.opening_quantity) || 0)
+          : "",
     });
   }, [formMode]);
 
@@ -514,12 +525,18 @@ const MasterForm = ({
           <div className="grid gap-5 md:grid-cols-2">
             <div>
               <label className="mb-2 block text-sm font-medium text-gray-700 dark:text-gray-300">
-                Opening Quantity
+                {form.consumable_type === "3" || form.consumable_type === "Finance" || isFinanceMaster(formMode.category) || isFinanceMaster(formMode.type)
+                  ? formMode.mode === "edit"
+                    ? "Amount (₹)"
+                    : "Opening Amount (₹)"
+                  : formMode.mode === "edit"
+                    ? "Quantity"
+                    : "Opening Quantity"}
               </label>
               <input
                 type="number"
-                step="1"
-                value={form.opening_quantity || ""}
+                step={form.consumable_type === "3" || form.consumable_type === "Finance" || isFinanceMaster(formMode.category) || isFinanceMaster(formMode.type) ? "0.01" : "1"}
+                value={form.opening_quantity ?? ""}
                 onChange={(e) =>
                   setForm((current) => ({
                     ...current,
@@ -527,7 +544,7 @@ const MasterForm = ({
                   }))
                 }
                 className="form-input w-full"
-                placeholder="0"
+                placeholder={form.consumable_type === "3" || form.consumable_type === "Finance" || isFinanceMaster(formMode.category) || isFinanceMaster(formMode.type) ? "0.00" : "0"}
               />
             </div>
           </div>
@@ -689,6 +706,9 @@ const ManageStockMaster = () => {
     sort_order: form.sort_order === "" ? "" : Number(form.sort_order),
     description: sanitizeInput(form.description.trim()),
     status: form.status,
+    unit: form.unit || null,
+    location: form.location || null,
+    opening_quantity: form.opening_quantity === "" ? null : Number(form.opening_quantity),
   });
 
   const handleSave = async (form: MasterFormState) => {
@@ -909,6 +929,12 @@ const ManageStockMaster = () => {
               (sum, type) => sum + type.subTypes.length,
               0,
             );
+            const totalCategoryQty = category.types.reduce((sum, type) => {
+              if (type.subTypes.length > 0) {
+                return sum + type.subTypes.reduce((stSum, st) => stSum + Number(st.opening_quantity || 0), 0);
+              }
+              return sum + Number(type.opening_quantity || 0);
+            }, 0);
 
             return (
               <div key={category.id} className="card overflow-hidden">
@@ -938,6 +964,15 @@ const ManageStockMaster = () => {
                   )}
 
                   <div className="ms-auto flex flex-wrap items-center gap-2">
+                    {isFinanceMaster(category) ? (
+                      <span className="rounded-full bg-green-50 px-3 py-1 text-xs font-semibold text-green-700 dark:bg-green-900/30 dark:text-green-300">
+                        Total Amount: ₹{totalCategoryQty.toLocaleString("en-IN")}
+                      </span>
+                    ) : (
+                      <span className="rounded-full bg-blue-50 px-3 py-1 text-xs font-semibold text-blue-700 dark:bg-blue-900/30 dark:text-blue-300">
+                        Total Stock: {totalCategoryQty.toLocaleString()}
+                      </span>
+                    )}
                     <span className="rounded-full bg-slate-100 px-3 py-1 text-xs font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300">
                       {category.types.length} type
                       {category.types.length === 1 ? "" : "s"}
@@ -1031,6 +1066,26 @@ const ManageStockMaster = () => {
                               )}
 
                               <div className="ms-auto flex flex-wrap items-center gap-2">
+                                {(() => {
+                                  const isTypeFinance = isFinanceMaster(type) || isFinanceMaster(category) || (type.subTypes.length > 0 && type.subTypes.every(isFinanceMaster));
+                                  const typeTotalQty = type.subTypes.length > 0
+                                    ? type.subTypes.reduce((sum, st) => sum + Number(st.opening_quantity || 0), 0)
+                                    : Number(type.opening_quantity || 0);
+
+                                  if (isTypeFinance) {
+                                    return (
+                                      <span className="rounded-full bg-green-50 px-3 py-1 text-xs font-semibold text-green-700 dark:bg-green-900/30 dark:text-green-300">
+                                        Amount: ₹{typeTotalQty.toLocaleString("en-IN")}
+                                      </span>
+                                    );
+                                  }
+
+                                  return (
+                                    <span className="rounded-full bg-blue-50 px-3 py-1 text-xs font-semibold text-blue-700 dark:bg-blue-900/30 dark:text-blue-300">
+                                      Qty: {typeTotalQty.toLocaleString()} {type.subTypes.length === 0 && type.unit ? type.unit : ""}
+                                    </span>
+                                  );
+                                })()}
                                 <span className="rounded-full bg-slate-100 px-3 py-1 text-xs font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300">
                                   {type.subTypes.length} sub-type
                                   {type.subTypes.length === 1 ? "" : "s"}
@@ -1120,6 +1175,11 @@ const ManageStockMaster = () => {
                                           <th className="w-28 px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider text-gray-500">
                                             Unit
                                           </th>
+                                          <th className="w-28 px-4 py-3 text-right text-xs font-semibold uppercase tracking-wider text-gray-500">
+                                            {isFinanceMaster(type) || isFinanceMaster(category) || (type.subTypes.length > 0 && type.subTypes.every(isFinanceMaster))
+                                              ? "Amount"
+                                              : "Quantity"}
+                                          </th>
                                           <th className="w-28 px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider text-gray-500">
                                             Status
                                           </th>
@@ -1153,6 +1213,13 @@ const ManageStockMaster = () => {
                                             <td className="px-4 py-3">
                                               <span className="text-sm text-slate-600 dark:text-slate-300">
                                                 {subType.unit || "-"}
+                                              </span>
+                                            </td>
+                                            <td className="px-4 py-3 text-right">
+                                              <span className="text-sm font-semibold text-gray-800 dark:text-gray-100">
+                                                {isFinanceMaster(subType) || isFinanceMaster(type) || isFinanceMaster(category)
+                                                  ? `₹${Number(subType.opening_quantity ?? 0).toLocaleString("en-IN")}`
+                                                  : Number(subType.opening_quantity ?? 0).toLocaleString()}
                                               </span>
                                             </td>
                                             <td className="px-4 py-3">

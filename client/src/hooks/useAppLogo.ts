@@ -10,6 +10,19 @@ const resolveLogoUrl = (logo: string | null): string | null => {
   return `${base}${logo.startsWith("/") ? "" : "/"}${logo}`;
 };
 
+const getSubdomain = (): string | undefined => {
+  if (typeof window === "undefined") return undefined;
+  const hostname = window.location.hostname;
+  const parts = hostname.split(".");
+  if (parts.length <= 1 || (parts.length === 2 && parts[1] === "localhost")) {
+    if (parts.length === 2 && parts[1] === "localhost") {
+      return parts[0];
+    }
+    return undefined;
+  }
+  return parts[0];
+};
+
 const useAppLogo = () => {
   const { organization, getOrganization } = useOrganizationStore();
   const { userLoggedIn } = useAuthStore();
@@ -22,8 +35,9 @@ const useAppLogo = () => {
     if (userLoggedIn) {
       if (!organization) getOrganization();
     } else {
+      const subdomain = getSubdomain();
       commonAPI
-        .getPublicBranding()
+        .getPublicBranding(subdomain)
         .then((res) => {
           if (res.data?.success && res.data?.data) {
             setPublicBranding({

@@ -5,7 +5,18 @@ import type { PoolClient } from "pg";
 import pool from "@src/db/db";
 import HttpStatusCodes from "@src/common/constants/HttpStatusCodes";
 import { getPaginationOffset, LIST_PAGE_SIZE } from "@src/common/pagination";
+import { getActiveOrganizationId } from "@src/common/util/tenantHelper";
 
+
+const toLocalYYYYMMDD = (dateVal: any) => {
+  if (!dateVal) return null;
+  const d = new Date(dateVal);
+  if (isNaN(d.getTime())) return null;
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+};
 const logger = pino();
 
 const toNumber = (value: unknown, fallback = 0): number => {
@@ -28,40 +39,24 @@ const toNullableDate = (value: unknown): string | null => {
   return String(value).trim();
 };
 
-const canDeleteAssetMasterRecord = async (
-  connection: PoolClient,
-  id: number,
-): Promise<boolean | null> => {
-  const result = await connection.query(
-    `SELECT child.parent_id, parent.parent_id AS grandparent_id
-     FROM public.asset_master child
-     LEFT JOIN public.asset_master parent ON parent.id = child.parent_id
-     WHERE child.id = $1`,
-    [id],
-  );
-  const record = result.rows[0];
-  if (!record) return null;
-
-  // Categories are direct children of the root node. Only lower-level
-  // master records, if present, may be deleted through this endpoint.
-  return record.parent_id != null && record.grandparent_id != null;
-};
-
 // ─────────────────────────────────────────────────────────────
 // ASSET MASTER (hierarchy — mirrors stock master)
 // ─────────────────────────────────────────────────────────────
 
 const getAllAssetMaster = async (
-  _req: Request,
+  req: Request,
   res: Response,
 ): Promise<void> => {
   let connection: PoolClient | undefined;
   try {
     connection = await pool.connect();
+    const orgId = getActiveOrganizationId(req);
     const result = await connection.query(
-      `SELECT * FROM public.fn_get_all_asset_master()`,
+      `SELECT * FROM public.fn_get_all_asset_master_scoped($1)`,
+      [orgId],
     );
-    res.status(HttpStatusCodes.OK).json({ success: true, data: result.rows });
+    const rows = result.rows;
+    res.status(HttpStatusCodes.OK).json({ success: true, data: rows });
   } catch (error) {
     logger.error({ error }, "Error fetching asset master");
     res
@@ -81,9 +76,17 @@ const addAssetMaster = async (req: Request, res: Response): Promise<void> => {
       `SELECT public.fn_add_asset_master($1,$2,$3,$4) AS id`,
       [parent_id || null, type_name, description || null, status || "A"],
     );
+    const newId = result.rows[0]?.id;
+    const orgId = getActiveOrganizationId(req);
+    if (newId && orgId !== null) {
+      await connection.query(
+        "SELECT public.fn_assign_organization('asset_master', $1::bigint, $2::bigint)",
+        [newId, orgId],
+      );
+    }
     res.status(HttpStatusCodes.OK).json({
       success: true,
-      data: { id: result.rows[0]?.id },
+      data: { id: newId },
       message: "Added successfully",
     });
   } catch (error) {
@@ -129,30 +132,8 @@ const deleteAssetMaster = async (
   let connection: PoolClient | undefined;
   try {
     connection = await pool.connect();
-    const id = toNullableInt(req.params.id);
-    if (!id) {
-      res
-        .status(HttpStatusCodes.BAD_REQUEST)
-        .json({ success: false, message: "Valid asset master ID is required" });
-      return;
-    }
-
-    const deletionAllowed = await canDeleteAssetMasterRecord(connection, id);
-    if (deletionAllowed === null) {
-      res
-        .status(HttpStatusCodes.NOT_FOUND)
-        .json({ success: false, message: "Asset master record not found" });
-      return;
-    }
-    if (!deletionAllowed) {
-      res
-        .status(HttpStatusCodes.FORBIDDEN)
-        .json({ success: false, message: "Main asset categories cannot be deleted" });
-      return;
-    }
-
     await connection.query(`SELECT public.fn_delete_asset_master($1)`, [
-      id,
+      req.params.id,
     ]);
     res
       .status(HttpStatusCodes.OK)
@@ -173,12 +154,12 @@ const getAssetMasterValues = async (
 ): Promise<void> => {
   let connection: PoolClient | undefined;
   try {
-    // DB fn_get_asset_master_values takes a VARCHAR level (e.g. 'category'), not a numeric id
     const level = req.params.parentId || "category";
     connection = await pool.connect();
+    const orgId = getActiveOrganizationId(req);
     const result = await connection.query(
-      `SELECT * FROM public.fn_get_asset_master_values($1)`,
-      [level],
+      `SELECT * FROM public.fn_get_asset_master_values_by_level($1, $2)`,
+      [level, orgId],
     );
     res.status(HttpStatusCodes.OK).json({ success: true, data: result.rows });
   } catch (error) {
@@ -195,14 +176,17 @@ const getAssetMasterValues = async (
 // ASSET ITEMS (quantity-tracked — mirrors stock items)
 // ─────────────────────────────────────────────────────────────
 
-const getAssetItems = async (_req: Request, res: Response): Promise<void> => {
+const getAssetItems = async (req: Request, res: Response): Promise<void> => {
   let connection: PoolClient | undefined;
   try {
     connection = await pool.connect();
+    const orgId = getActiveOrganizationId(req);
     const result = await connection.query(
-      `SELECT * FROM public.fn_get_asset_items()`,
+      `SELECT * FROM public.fn_get_asset_items($1::BIGINT)`,
+      [orgId],
     );
-    res.status(HttpStatusCodes.OK).json({ success: true, data: result.rows });
+    const rows = result.rows;
+    res.status(HttpStatusCodes.OK).json({ success: true, data: rows });
   } catch (error) {
     logger.error({ error }, "Error fetching asset items");
     res
@@ -260,21 +244,24 @@ const addAssetItem = async (req: Request, res: Response): Promise<void> => {
       return;
     }
     connection = await pool.connect();
+    const orgId = getActiveOrganizationId(req);
+    // 9-param version: fn_add_asset_item(p_category_id, p_name, p_code, p_current_qty, p_location, p_condition, p_status, p_unit, p_organization_id)
     const result = await connection.query(
       `SELECT * FROM public.fn_add_asset_item($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
       [
-        null, // code auto generated
-        name.trim(),
-        toNullableBigInt(category_id),
-        unit || "Nos",
-        toNumber(current_qty),
-        location || null,
-        status || "A",
-        condition || "Good",
-        reason?.trim() || null,
+        toNullableBigInt(category_id), // $1 p_category_id
+        name.trim(),                   // $2 p_name
+        null,                          // $3 p_code (auto generated)
+        toNumber(current_qty),         // $4 p_current_qty
+        location || null,              // $5 p_location
+        condition || "Good",           // $6 p_condition
+        status || "A",                 // $7 p_status
+        unit || "Nos",                 // $8 p_unit
+        orgId,                         // $9 p_organization_id
       ],
     );
     const newAsset = result.rows[0];
+    // organization_id already set in fn_add_asset_item (on both asset_items and mirrored stock_items)
 
     // Only create asset_in + mirror stock_in if there's an actual opening qty > 0
     const openingQty = toNumber(current_qty);
@@ -368,14 +355,23 @@ const deleteAssetItem = async (req: Request, res: Response): Promise<void> => {
 // ASSET IN / LEDGER
 // ─────────────────────────────────────────────────────────────
 
-const getAssetIn = async (_req: Request, res: Response): Promise<void> => {
+const getAssetIn = async (req: Request, res: Response): Promise<void> => {
   let connection: PoolClient | undefined;
   try {
     connection = await pool.connect();
     const result = await connection.query(
-      `SELECT * FROM public.fn_get_asset_in()`,
+      `SELECT f.*, ain.organization_id 
+       FROM public.fn_get_asset_in() f
+       LEFT JOIN public.asset_in ain ON ain.id = f.id`,
     );
-    res.status(HttpStatusCodes.OK).json({ success: true, data: result.rows });
+    let rows = result.rows;
+    const orgId = getActiveOrganizationId(req);
+    if (orgId !== null) {
+      rows = rows.filter(
+        (r: any) => r.organization_id === null || Number(r.organization_id) === orgId,
+      );
+    }
+    res.status(HttpStatusCodes.OK).json({ success: true, data: rows });
   } catch (error) {
     logger.error({ error }, "Error fetching asset in");
     res
@@ -424,8 +420,12 @@ const addAssetIn = async (req: Request, res: Response): Promise<void> => {
     // Validate NGO funds if this is a Purchase or Self Entry with a cost
     if ((sourceFormatted === "Purchase" || sourceFormatted === "Self Entry") && toNumber(unit_cost) > 0) {
       const totalCost = toNumber(qty) * toNumber(unit_cost);
+      const orgId = getActiveOrganizationId(req);
       
-      const statsResult = await connection.query(`SELECT * FROM public.fn_get_ngo_funds_summary()`);
+      const statsResult = await connection.query(
+        `SELECT * FROM public.fn_get_ngo_funds_summary($1::bigint)`,
+        [orgId],
+      );
       const statsRow = statsResult.rows[0];
       const balance = Number(statsRow?.total_received_all_time || 0) - Number(statsRow?.total_spent_all_time || 0);
       
@@ -457,6 +457,14 @@ const addAssetIn = async (req: Request, res: Response): Promise<void> => {
       ],
     );
 
+    const assetInRow = result.rows[0];
+    const orgId = getActiveOrganizationId(req);
+    if (assetInRow?.id && orgId !== null) {
+      await connection.query(
+        "SELECT public.fn_assign_organization('asset_in', $1::bigint, $2::bigint)",
+        [assetInRow.id, orgId],
+      );
+    }
 
     // Auto-create fund expense transaction if purchased or self-entry with cost
     if ((sourceFormatted === "Purchase" || sourceFormatted === "Self Entry") && toNumber(unit_cost) > 0) {
@@ -474,17 +482,20 @@ const addAssetIn = async (req: Request, res: Response): Promise<void> => {
       const fundSource = sourceFormatted === "Purchase" ? "Asset Purchase" : "Asset Self Entry";
       const desc = `${sourceFormatted === "Purchase" ? "Purchased" : "Self Entry"} Asset: ${itemName}${vendor_donor_name ? ` from ${vendor_donor_name}` : ""}${remarks ? ` - ${remarks}` : ""}`;
       
-      await connection.query(
-        `SELECT * FROM public.fn_add_ngo_fund_transaction($1, $2, $3, $4, $5, $6)`,
+      const fundTxnRes = await connection.query(
+        `SELECT * FROM public.fn_add_ngo_fund_transaction($1::date, $2::varchar, $3::varchar, $4::varchar, $5::numeric, $6::varchar, $7::varchar, $8::bigint)`,
         [
-          toNullableDate(received_date) || new Date().toISOString().slice(0, 10),
+          toNullableDate(received_date) || toLocalYYYYMMDD(new Date()),
           desc.substring(0, 500),
           fundSource,
           "Expense",
           totalAmount,
           invoice_no || null,
+          payment_mode || null,
+          orgId,
         ]
       );
+      // org already assigned via $8 above; no need for fn_assign_organization here
     }
 
     res.status(HttpStatusCodes.OK).json({
@@ -508,29 +519,40 @@ const getAssetLedger = async (req: Request, res: Response): Promise<void> => {
     const itemId = req.query.item_id ? Number(req.query.item_id) : null;
     connection = await pool.connect();
     const result = await connection.query(
-      `SELECT * FROM public.fn_get_asset_ledger($1)`,
+      `SELECT f.*, al.organization_id 
+       FROM public.fn_get_asset_ledger($1) f
+       LEFT JOIN public.asset_ledger al ON al.id = f.id`,
       [itemId],
     );
-    res.status(HttpStatusCodes.OK).json({ success: true, data: result.rows });
+    let rows = result.rows;
+    const orgId = getActiveOrganizationId(req);
+    if (orgId !== null) {
+      rows = rows.filter(
+        (r: any) => r.organization_id === null || Number(r.organization_id) === orgId,
+      );
+    }
+    res.status(HttpStatusCodes.OK).json({ success: true, data: rows });
   } catch (error) {
     logger.error({ error }, "Error fetching asset ledger");
     res
       .status(HttpStatusCodes.INTERNAL_SERVER_ERROR)
-      .json({ success: false, message: "Failed to fetch asset ledger" });
+      .json({ success: false, message: "Failed to fetch ledger" });
   } finally {
     connection?.release();
   }
 };
 
 const getAssetItemSummary = async (
-  _req: Request,
+  req: Request,
   res: Response,
 ): Promise<void> => {
   let connection: PoolClient | undefined;
   try {
     connection = await pool.connect();
+    const orgId = getActiveOrganizationId(req);
     const result = await connection.query(
-      `SELECT * FROM public.fn_get_asset_item_summary()`,
+      `SELECT * FROM public.fn_get_asset_item_summary($1::BIGINT)`,
+      [orgId],
     );
     res
       .status(HttpStatusCodes.OK)
@@ -558,10 +580,19 @@ const getAssetOut = async (req: Request, res: Response): Promise<void> => {
       : null;
     connection = await pool.connect();
     const result = await connection.query(
-      `SELECT * FROM public.fn_get_asset_out($1, $2)`,
+      `SELECT f.*, aout.organization_id 
+       FROM public.fn_get_asset_out($1, $2) f
+       LEFT JOIN public.asset_out aout ON aout.id = f.id`,
       [itemId, projectId],
     );
-    res.status(HttpStatusCodes.OK).json({ success: true, data: result.rows });
+    let rows = result.rows;
+    const orgId = getActiveOrganizationId(req);
+    if (orgId !== null) {
+      rows = rows.filter(
+        (r: any) => r.organization_id === null || Number(r.organization_id) === orgId,
+      );
+    }
+    res.status(HttpStatusCodes.OK).json({ success: true, data: rows });
   } catch (error) {
     logger.error({ error }, "Error fetching asset out");
     res
@@ -603,7 +634,7 @@ const addAssetOut = async (req: Request, res: Response): Promise<void> => {
       [
         Number(item_id),
         toNumber(qty),
-        toNullableDate(issue_date) || new Date().toISOString().slice(0, 10),
+        toNullableDate(issue_date) || toLocalYYYYMMDD(new Date()),
         issued_to || null,
         purpose || null,
         project_id || null,
@@ -622,6 +653,14 @@ const addAssetOut = async (req: Request, res: Response): Promise<void> => {
         message: row?.message || "Failed to issue asset",
       });
       return;
+    }
+
+    const orgId = getActiveOrganizationId(req);
+    if (row.asset_out_id && orgId !== null) {
+      await connection.query(
+        "SELECT public.fn_assign_organization('asset_out', $1::bigint, $2::bigint)",
+        [row.asset_out_id, orgId],
+      );
     }
 
     res.status(HttpStatusCodes.OK).json({
@@ -643,12 +682,14 @@ const addAssetOut = async (req: Request, res: Response): Promise<void> => {
 // CATEGORIES
 // ─────────────────────────────────────────────────────────────
 
-const getCategories = async (_req: Request, res: Response): Promise<void> => {
+const getCategories = async (req: Request, res: Response): Promise<void> => {
   let connection: PoolClient | undefined;
   try {
     connection = await pool.connect();
+    const orgId = getActiveOrganizationId(req);
     const result = await connection.query(
-      `SELECT * FROM public.fn_get_asset_categories()`,
+      `SELECT * FROM public.fn_get_asset_categories($1::bigint)`,
+      [orgId],
     );
     res.status(HttpStatusCodes.OK).json({ success: true, data: result.rows });
   } catch (error) {
@@ -750,23 +791,6 @@ const deleteCategory = async (req: Request, res: Response): Promise<void> => {
     }
 
     connection = await pool.connect();
-    const deletionAllowed = await canDeleteAssetMasterRecord(
-      connection,
-      categoryId,
-    );
-    if (deletionAllowed === null) {
-      res
-        .status(HttpStatusCodes.NOT_FOUND)
-        .json({ success: false, message: "Asset master record not found" });
-      return;
-    }
-    if (!deletionAllowed) {
-      res
-        .status(HttpStatusCodes.FORBIDDEN)
-        .json({ success: false, message: "Main asset categories cannot be deleted" });
-      return;
-    }
-
     await connection.query(`SELECT public.fn_delete_asset_master($1)`, [
       categoryId,
     ]);
@@ -865,26 +889,28 @@ const getAssetItemsPaginated = async (
     const categoryId = req.query.category_id
       ? Number(req.query.category_id)
       : null;
+    const orgId = getActiveOrganizationId(req);
     connection = await pool.connect();
     const countResult = await connection.query(
-      `SELECT public.fn_get_asset_items_count($1::TEXT, $2::BIGINT) AS total_count`,
-      [search, categoryId],
+      `SELECT public.fn_get_asset_items_count($1::TEXT, $2::BIGINT, $3::BIGINT) AS total_count`,
+      [search, categoryId, orgId],
     );
     const result = await connection.query(
-      `SELECT * FROM public.fn_get_asset_items_paginated($1::INT, $2::INT, $3::TEXT, $4::BIGINT)`,
-      [limit, offset, search, categoryId],
+      `SELECT * FROM public.fn_get_asset_items_paginated($1::INT, $2::INT, $3::TEXT, $4::BIGINT, $5::BIGINT)`,
+      [limit, offset, search, categoryId, orgId],
     );
     const totalCount = Number(countResult.rows[0]?.total_count) || 0;
     const statsResult = await connection.query(
-      `SELECT * FROM public.get_assets_stats($1::TEXT, 'All', 'All')`,
-      [search],
+      `SELECT * FROM public.get_assets_stats($1::TEXT, 'All', 'All', $2::BIGINT)`,
+      [search, orgId],
     );
     const statsRow = statsResult.rows[0] || {};
+    const rows = result.rows;
     res
       .status(HttpStatusCodes.OK)
       .json({
         success: true,
-        data: result.rows,
+        data: rows,
         total: totalCount,
         limit,
         stats: {
@@ -921,13 +947,22 @@ const getAssetInPaginated = async (
       [search],
     );
     const result = await connection.query(
-      `SELECT * FROM public.fn_get_asset_in_paginated($1, $2, $3)`,
+      `SELECT f.*, ain.organization_id 
+       FROM public.fn_get_asset_in_paginated($1, $2, $3) f
+       LEFT JOIN public.asset_in ain ON ain.id = f.id`,
       [limit, offset, search],
     );
     const totalCount = Number(countResult.rows[0]?.total_count) || 0;
+    let rows = result.rows;
+    const orgId = getActiveOrganizationId(req);
+    if (orgId !== null) {
+      rows = rows.filter(
+        (r: any) => r.organization_id === null || Number(r.organization_id) === orgId,
+      );
+    }
     res
       .status(HttpStatusCodes.OK)
-      .json({ success: true, data: result.rows, total: totalCount, limit });
+      .json({ success: true, data: rows, total: totalCount, limit });
   } catch (error) {
     logger.error({ error }, "Error fetching asset-in paginated");
     res

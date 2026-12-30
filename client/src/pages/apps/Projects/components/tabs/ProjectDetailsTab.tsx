@@ -138,7 +138,11 @@ const ProjectDetailsTab = ({
           <label className="block text-sm font-medium mb-1">State</label>
           <select
             className="form-select w-full"
-            value={data.state_id !== undefined ? String(data.state_id) : ""}
+            value={
+              data.state_id !== undefined && data.state_id !== null
+                ? String(data.state_id)
+                : ""
+            }
             onChange={(e) => {
               const stateId = parseInt(e.target.value) || undefined;
               const selected = states.find((s) => s.id === stateId);
@@ -166,7 +170,11 @@ const ProjectDetailsTab = ({
           </label>
           <select
             className="form-select w-full"
-            value={data.city_id !== undefined ? String(data.city_id) : ""}
+            value={
+              data.city_id !== undefined && data.city_id !== null
+                ? String(data.city_id)
+                : ""
+            }
             onChange={(e) => {
               const cityId = parseInt(e.target.value) || undefined;
               const selected = cities.find((c) => c.id === cityId);

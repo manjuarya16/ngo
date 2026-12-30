@@ -4,6 +4,7 @@ import pino from "pino";
 import type { Request, Response } from "express";
 import type { PoolClient } from "pg";
 import pool from "@src/db/db";
+import { getActiveOrganizationId } from "../common/util/tenantHelper";
 import HttpStatusCodes from "@src/common/constants/HttpStatusCodes";
 import type { UserInterface } from "@src/interfaces/userInterface";
 import redisClient from "@src/config/redis";
@@ -17,6 +18,19 @@ const toNumberParam = (v: any) => {
   if (v === undefined || v === null || v === "") return null;
   const n = Number(v);
   return Number.isFinite(n) ? n : null;
+};
+
+const getSubdomainFromHost = (host: string): string | null => {
+  if (!host) return null;
+  const cleanHost = host.split(":")[0] || "";
+  const parts = cleanHost.split(".");
+  if (parts.length <= 1 || (parts.length === 2 && parts[1] === "localhost")) {
+    if (parts.length === 2 && parts[1] === "localhost") {
+      return parts[0] || null;
+    }
+    return null;
+  }
+  return parts[0] || null;
 };
 
 const updateUserDepartment = async (
@@ -54,12 +68,12 @@ const userService = {
 
       // Validation is handled by validateLogin middleware
 
-      // Query user login fields via DB function
-      const query = `SELECT * FROM fn_user_get_login_by_email($1::varchar) LIMIT 1`;
+      const result = await pool.query(
+        "SELECT * FROM public.fn_user_login_lookup($1::varchar)",
+        [username],
+      );
 
-      try {
-        const result = await pool.query(query, [username]);
-        const users = result.rows;
+      const users = result.rows;
 
         if (!users || users.length === 0) {
           return res.status(401).json({
@@ -69,6 +83,56 @@ const userService = {
         }
 
         const user = users[0];
+
+        // Check if user is active
+        if (user.status === false || user.status === 0 || String(user.status) === "0" || String(user.status) === "false" || user.status === null) {
+          return res.status(403).json({
+            success: false,
+            message: "This user is suspended.",
+          });
+        }
+
+        if (user.organization_id !== null && user.organization_id !== undefined) {
+          const organizationResult = await pool.query(
+            "SELECT * FROM public.fn_get_organization_status($1::bigint)",
+            [user.organization_id],
+          );
+          const organization = organizationResult.rows[0];
+          if (!organization || organization.status === false) {
+            return res.status(403).json({
+              success: false,
+              message: "Organization is suspended",
+            });
+          }
+        }
+
+        // Tenant Subdomain Validation Check
+        const reqSlug = req.body.slug || getSubdomainFromHost(req.headers.host || "");
+        if (reqSlug) {
+          const orgResult = await pool.query(
+            "SELECT * FROM public.fn_get_organization_by_slug($1::varchar)",
+            [reqSlug]
+          );
+          if (orgResult.rows.length === 0) {
+            return res.status(401).json({
+              success: false,
+              message: "Organization not found"
+            });
+          }
+          const org = orgResult.rows[0];
+          if (org.status === false) {
+            return res.status(403).json({
+              success: false,
+              message: "Organization is suspended"
+            });
+          }
+          if (Number(user.organization_id) !== Number(org.id)) {
+            return res.status(401).json({
+              success: false,
+              message: "User does not belong to this organization"
+            });
+          }
+        }
 
         // Compare password with hashed password using bcrypt
         const isPasswordValid = await bcrypt.compare(
@@ -117,13 +181,6 @@ const userService = {
             branch_id: user.branch_id,
           },
         });
-      } catch (dbError) {
-        logger.error(`Database error: ${dbError}`);
-        return res.status(500).json({
-          success: false,
-          message: "Internal server error",
-        });
-      }
     } catch (error) {
       logger.error(`Login error: ${error}`);
       return res.status(500).json({
@@ -281,7 +338,7 @@ const userService = {
         });
       }
     } catch (error) {
-      logger.error(`Password reset  error: ${error}`);
+      logger.error(`Password reset error: ${error}`);
       return res.status(500).json({
         success: false,
         message: "Internal server error",
@@ -308,6 +365,93 @@ const userService = {
 
       let rows = result.rows || [];
 
+      let orgId = getActiveOrganizationId(req);
+      if (orgId === null && currentUser?.id) {
+        const orgLookup = await connection.query(
+          "SELECT public.fn_get_user_organization_id($1::bigint) AS organization_id",
+          [currentUser.id],
+        );
+        if (orgLookup.rows[0]?.organization_id !== null && orgLookup.rows[0]?.organization_id !== undefined) {
+          orgId = Number(orgLookup.rows[0].organization_id);
+        }
+      }
+
+      if (req.query.superadmin === 'true') {
+        rows = rows.filter((r: any) => r.organization_id === null || r.organization_id === undefined);
+      } else if (orgId !== null) {
+        // Enforce strict tenant isolation: only users belonging to this tenant organization
+        rows = rows.filter(
+          (r: any) => Number(r.organization_id) === orgId,
+        );
+      }
+
+      // ================= BRANCH & HIERARCHY FILTERING =================
+      let isFullAdmin = false;
+      if (currentUser?.is_super_admin === true && !currentUser?.role_id) {
+        isFullAdmin = true;
+      } else if (currentUser?.role_id) {
+        try {
+          const roleLookup = await connection.query(
+            "SELECT public.get_role_name_by_id($1::integer) AS name",
+            [Number(currentUser.role_id)],
+          );
+          if (roleLookup.rows.length > 0) {
+            const roleName = String(roleLookup.rows[0].name || '').toLowerCase();
+            if (roleName.includes('admin') || roleName.includes('super admin')) {
+              isFullAdmin = true;
+            }
+          }
+        } catch (err) {
+          logger.warn(`Failed to lookup role name for user ${currentUser.id}: ${err}`);
+        }
+      }
+
+      // Check if logged-in user is assigned to a main branch or has organization-wide scope
+      let isMainBranch = false;
+      if (userBranchId) {
+        try {
+          const branchRes = await connection.query(
+            "SELECT public.fn_is_main_branch($1::bigint) AS is_main",
+            [userBranchId],
+          );
+          if (branchRes.rows.length > 0 && (branchRes.rows[0].is_main === true || branchRes.rows[0].is_main === "true")) {
+            isMainBranch = true;
+          }
+        } catch (err) {
+          logger.warn(`Failed to check branch is_main for user ${currentUser.id}: ${err}`);
+        }
+      }
+
+      // Branch restriction: If user is restricted to a specific branch (not full admin and not on main branch)
+      if (!isFullAdmin && !isMainBranch && userBranchId) {
+        rows = rows.filter((u: any) => toNumberParam(u.branch_id) === userBranchId);
+      } else if (req.query.branch_id && req.query.branch_id !== "all") {
+        // Admin / Main branch user filtering by specific branch query param
+        const filterBranchId = toNumberParam(req.query.branch_id);
+        if (filterBranchId) {
+          rows = rows.filter((u: any) => toNumberParam(u.branch_id) === filterBranchId);
+        }
+      }
+
+      // Role hierarchy restriction: Non-admin users only see themselves and their descendant roles
+      if (!isFullAdmin && currentUser?.role_id) {
+        try {
+          const roleTreeRes = await connection.query(
+            "SELECT id FROM public.fn_get_descendant_role_ids($1::bigint)",
+            [currentUser.role_id],
+          );
+          const allowedRoleIds = new Set(roleTreeRes.rows.map(r => Number(r.id)));
+          
+          rows = rows.filter((u: any) => {
+            if (!u.role_id) return false;
+            return allowedRoleIds.has(Number(u.role_id));
+          });
+        } catch (err) {
+          logger.warn(`Failed to fetch descendant roles for user ${currentUser.id}: ${err}`);
+        }
+      }
+      // =======================================================
+
       // Support basic server-side pagination via query params
       const page = req.query.page ? Math.max(1, Number(req.query.page)) : 1;
       const perPage = req.query.per_page
@@ -321,10 +465,26 @@ const userService = {
         );
       }
 
+      // Exclude volunteer roles if explicitly requested via query param (e.g. exclude_volunteers=true)
+      if (req.query.exclude_volunteers === "true") {
+        try {
+          const volunteerRolesRes = await connection.query(
+            "SELECT id FROM public.fn_get_volunteer_role_ids()",
+          );
+          const volunteerRoleIds = new Set(
+            volunteerRolesRes.rows.map((r: any) => String(r.id)),
+          );
+
+          rows = rows.filter((r: any) => !volunteerRoleIds.has(String(r.role_id)));
+        } catch (err) {
+          logger.warn(`Failed to filter volunteer roles in getUsers: ${err}`);
+        }
+      }
+
       // Exclude specific role_ids if requested (e.g. exclude_role=10 to hide volunteers)
       if (req.query.exclude_role) {
-        const excludeRoles = String(req.query.exclude_role).split(",").map(Number);
-        rows = rows.filter((r: any) => !excludeRoles.includes(Number(r.role_id)));
+        const excludeRoles = String(req.query.exclude_role).split(",").map(String);
+        rows = rows.filter((r: any) => !excludeRoles.includes(String(r.role_id)));
       }
       // All other roles: show all users
 
@@ -412,7 +572,7 @@ const userService = {
       connection = await pool.connect();
 
       const result = await connection.query(
-        `SELECT * FROM public.fn_get_user_by_id($1)`,
+        `SELECT * FROM public.fn_get_user_by_id($1::bigint)`,
         [Number(req.params.id)],
       );
 
@@ -513,19 +673,23 @@ const userService = {
         );
         userIdParam = Number(result.rows[0].next_id);
       }
-      const orgIdParam = toNumberParam(organization_id);
+      // Always stamp the active organization from token; fall back to body value only if token has no org
+      const activeOrgId = getActiveOrganizationId(req);
+      const orgIdParam = activeOrgId ?? toNumberParam(organization_id);
       const branchIdParam = toNumberParam(branch_id);
       const departmentIdParam = toNumberParam(department_id);
       const roleIdParam = toNumberParam(role_id);
       const userTypeIdParam = toNumberParam(user_type_id);
       const addressIdParam = toNumberParam(address_id);
 
-      // Check if email already exists to provide a friendly error
+      // Duplicate email validation is organization-scoped in the database function.
       const existing = await connection.query(
-        `SELECT id FROM public.fn_user_get_by_email($1::varchar)`,
-        [email],
+        `SELECT public.fn_user_email_exists_in_organization(
+           $1::varchar, $2::bigint, NULL::bigint
+         ) AS exists`,
+        [email, orgIdParam],
       );
-      if (existing.rows && existing.rows.length > 0) {
+      if (existing.rows[0]?.exists === true) {
         return res.status(HttpStatusCodes.CONFLICT).json({
           success: false,
           message: "Email already registered",
@@ -560,8 +724,8 @@ const userService = {
         // Create address via DB function `fn_address_create`
         const insertAddr = await connection.query(
           `SELECT public.fn_address_create(
-             $1::bigint, $2::bigint, $3::text, $4::text, $5::text,
-             $6::text, $7::text, $8::bigint, $9::bigint
+             $1::bigint, $2::bigint, $3::text, $4::varchar, $5::varchar,
+             $6::varchar, $7::varchar, $8::bigint, $9::bigint, $10::bigint
            ) AS address_id`,
           [
             stateIdParam,
@@ -571,8 +735,9 @@ const userService = {
             pincode,
             address_type,
             req.body.module_name || "user",
-            req.body.reference_id || null,
             createdByParam,
+            req.body.reference_id || null,
+            orgIdParam,
           ],
         );
 
@@ -584,7 +749,19 @@ const userService = {
       try {
         createResult = await connection.query(
           `SELECT public.create_user(
-              $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13
+              $1::bigint,
+              $2::bigint,
+              $3::bigint,
+              $4::bigint,
+              $5::bigint,
+              $6::bigint,
+              $7::varchar,
+              $8::varchar,
+              $9::varchar,
+              $10::varchar,
+              $11::text,
+              $12::varchar,
+              $13::bigint
             ) AS create_user
             `,
           [
@@ -636,7 +813,10 @@ const userService = {
             logger.warn("Could not fetch role name for email");
           }
         }
-        sendWelcomeEmail(email, name || roleName, roleName, password_hash);
+        sendWelcomeEmail(email, name || roleName, roleName, password_hash, {
+          req,
+          organization_id: orgIdParam ? Number(orgIdParam) : undefined,
+        });
       }
 
       res.status(HttpStatusCodes.CREATED).json({
@@ -820,8 +1000,8 @@ const userService = {
               pincode,
               address_type,
               req.body.module_name || "user",
-              req.body.reference_id || null,
               updated_by || null,
+              req.body.reference_id || null,
             ],
           );
           const finalAddressId = addressResult.rows[0].address_id;
@@ -833,53 +1013,65 @@ const userService = {
         }
       }
 
+      // Fetch existing user record to preserve unspecified fields
+      const existingUserRes = await connection.query(
+        "SELECT * FROM public.get_user_by_id($1::bigint)",
+        [Number(id)],
+      );
+      if (existingUserRes.rowCount === 0) {
+        res.status(HttpStatusCodes.NOT_FOUND).json({
+          success: false,
+          message: "User not found",
+        });
+        return;
+      }
+      const existingUser = existingUserRes.rows[0];
+
+      const finalName = name !== undefined ? name : existingUser.name;
+      const finalProfileImg = profile_img !== undefined ? profile_img : existingUser.profile_img;
+      const finalEmail = email !== undefined ? email : existingUser.email;
+      const finalPhone = phone !== undefined ? phone : existingUser.phone;
+      const finalAddress = address !== undefined ? address : existingUser.address;
+      const finalRoleId = role_id !== undefined ? role_id : existingUser.role_id;
+      const finalStatus = status !== undefined ? status : existingUser.status;
+      const finalUpdatedBy = updated_by !== undefined ? updated_by : ((req as any).user?.id || existingUser.updated_by);
+
       // Update user data
       await connection.query(
         "SELECT public.update_user($1,$2,$3,$4,$5,$6,$7,$8,$9) AS success",
         [
           id,
-          name,
-          profile_img,
-          email,
-          phone || null,
-          address,
-          role_id,
-          status,
-          updated_by,
+          finalName,
+          finalProfileImg,
+          finalEmail,
+          finalPhone || null,
+          finalAddress,
+          finalRoleId,
+          finalStatus,
+          finalUpdatedBy,
         ],
       );
 
-      // Explicitly overwrite phone to allow clearing it (update_user uses COALESCE)
-      await connection.query(
-        `UPDATE public.users SET phone = $2 WHERE id = $1`,
-        [id, phone !== undefined ? (phone || null) : null],
-      );
-
-      // Explicitly overwrite address fields to allow clearing them
-      if (finalAddressId) {
-        try {
-          await connection.query(
-            `UPDATE public.address_master SET
-              address = $2,
-              pincode = $3
-            WHERE id = $1`,
-            [
-              finalAddressId,
-              addressLine !== undefined ? (addressLine || null) : null,
-              pincode !== undefined ? (pincode || null) : null,
-            ],
-          );
-        } catch (addrErr) {
-          logger.warn(`Failed to clear address fields directly: ${addrErr}`);
-        }
+      // Explicitly update contact & address fields via DB function
+      try {
+        await connection.query(
+          "SELECT public.fn_update_user_contact_and_address($1, $2, $3, $4, $5)",
+          [
+            id,
+            phone !== undefined ? (phone || null) : null,
+            finalAddressId || null,
+            addressLine !== undefined ? (addressLine || null) : null,
+            pincode !== undefined ? (pincode || null) : null,
+          ],
+        );
+      } catch (contactErr) {
+        logger.warn(`Failed to update contact/address fields via function: ${contactErr}`);
       }
 
       // Sync volunteer table if this user is a volunteer (role_id = 10)
       try {
         const volRes = await connection.query(
-          `SELECT * FROM public.fn_volunteer_get_by_id(
-             (SELECT id FROM public.volunteers WHERE user_id = $1 LIMIT 1)::BIGINT
-           )`,
+          "SELECT * FROM public.fn_volunteer_get_by_id(public.fn_get_volunteer_id_by_user_id($1::bigint))",
           [Number(id)],
         );
         if (volRes.rows.length > 0) {
@@ -1042,6 +1234,73 @@ const userService = {
       });
     } finally {
       connection?.release();
+    }
+  },
+
+  /**
+   * Change password for logged-in user
+   */
+  changePassword: async (req: Request, res: Response) => {
+    try {
+      const userReq = req.user as any;
+      if (!userReq || !userReq.id) {
+        return res.status(HttpStatusCodes.UNAUTHORIZED).json({
+          success: false,
+          message: "Unauthorized access",
+        });
+      }
+
+      const { old_password, new_password } = req.body;
+      if (!old_password || !new_password) {
+        return res.status(HttpStatusCodes.BAD_REQUEST).json({
+          success: false,
+          message: "Old and new password are required",
+        });
+      }
+
+      // Fetch user from DB
+      const result = await pool.query(
+        "SELECT password_hash FROM public.fn_get_user_auth_by_id($1::bigint)",
+        [userReq.id]
+      );
+
+      if (result.rows.length === 0) {
+        return res.status(HttpStatusCodes.NOT_FOUND).json({
+          success: false,
+          message: "User not found",
+        });
+      }
+
+      const user = result.rows[0];
+
+      // Validate old password
+      const isPasswordValid = await bcrypt.compare(old_password, user.password_hash);
+      if (!isPasswordValid) {
+        return res.status(HttpStatusCodes.BAD_REQUEST).json({
+          success: false,
+          message: "Incorrect old password",
+        });
+      }
+
+      // Hash new password
+      const hashedPassword = await bcrypt.hash(new_password, 10);
+
+      // Update password
+      await pool.query(
+        "SELECT public.fn_update_user_password_by_id($1::bigint, $2::varchar)",
+        [userReq.id, hashedPassword]
+      );
+
+      return res.status(HttpStatusCodes.OK).json({
+        success: true,
+        message: "Password changed successfully",
+      });
+    } catch (error: any) {
+      logger.error(`Change password error: ${error}`);
+      return res.status(HttpStatusCodes.INTERNAL_SERVER_ERROR).json({
+        success: false,
+        message: "Internal server error",
+      });
     }
   },
 };

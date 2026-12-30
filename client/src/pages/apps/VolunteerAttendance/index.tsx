@@ -323,8 +323,12 @@ const VolunteerAttendanceApp: React.FC = () => {
 
   const buildFilters = () => {
     const filters: any = { month, year };
-    if (filterUserId && viewMode === "admin")
-      filters.user_id = Number(filterUserId);
+    if (viewMode === "admin") {
+      if (filterUserId) filters.user_id = Number(filterUserId);
+    } else {
+      const uid = currentUser?.id || user?.id;
+      if (uid) filters.user_id = Number(uid);
+    }
     if (filterDay) filters.day = Number(filterDay);
     return filters;
   };
@@ -465,11 +469,17 @@ const VolunteerAttendanceApp: React.FC = () => {
   // ── Merged users + volunteers for admin daily inline marking ──
   const allAttendanceMembers = useMemo(() => {
     const memberMap = new Map<number, any>();
-    (users || []).forEach((u: any) => memberMap.set(u.id, u));
+    (users || []).forEach((u: any) => {
+      const numId = Number(u.id);
+      if (numId) {
+        memberMap.set(numId, { ...u, id: numId });
+      }
+    });
     (volunteers || []).forEach((v: any) => {
-      if (v.user_id && !memberMap.has(v.user_id)) {
-        memberMap.set(v.user_id, {
-          id: v.user_id,
+      const numId = Number(v.user_id || v.id);
+      if (numId && !memberMap.has(numId)) {
+        memberMap.set(numId, {
+          id: numId,
           name: v.user_name || `${v.first_name || ""} ${v.last_name || ""}`.trim() || v.user_email,
           email: v.user_email || v.email,
           type: "Volunteer",
@@ -515,15 +525,16 @@ const VolunteerAttendanceApp: React.FC = () => {
     }
   };
 
-  // Re-fetch attendance when attendanceDate changes (admin daily tab)
+  // Re-fetch attendance when attendanceDate or tab/viewMode changes (admin daily tab)
   useEffect(() => {
     if (viewMode !== "admin" || activeTab !== "daily") return;
     const d = new Date(attendanceDate + "T00:00:00");
     const m = d.getMonth() + 1;
     const y = d.getFullYear();
-    setBulkDailyMap({});
+    setMonth(m);
+    setYear(y);
     getAttendance("admin", { month: m, year: y });
-  }, [attendanceDate]);
+  }, [attendanceDate, activeTab, viewMode]);
 
   // Sync bulkDailyMap with existing attendance records for attendanceDate
   // Also track which users already self-logged (locked from admin edit)
@@ -542,7 +553,7 @@ const VolunteerAttendanceApp: React.FC = () => {
     return ids;
   }, [attendance, attendanceDate]);
 
-  // Track which user IDs already have a saved record for attendanceDate (to avoid double-counting in success msg)
+  // Track which user IDs already have a saved record for attendanceDate
   const alreadySavedUserIds = useMemo(() => {
     const ids = new Set<number>();
     if (!attendance) return ids;
@@ -561,18 +572,18 @@ const VolunteerAttendanceApp: React.FC = () => {
     attendance.forEach((rec: any) => {
       const recDate = rec.attendance_date ? rec.attendance_date.slice(0, 10) : "";
       if (recDate === attendanceDate && rec.user_id) {
-        mapFromRecords[rec.user_id] = rec.attendance_status;
+        mapFromRecords[Number(rec.user_id)] = rec.attendance_status;
       }
     });
-    setBulkDailyMap((prev) => ({ ...mapFromRecords, ...prev }));
+    setBulkDailyMap(mapFromRecords);
   }, [attendance, attendanceDate]);
 
   // ── Admin: Mark all Full Day (inline) ──
   const handleMarkAllFullDay = () => {
     const map: Record<number, string> = {};
     filteredDailyUsers
-      .filter((u: any) => !selfLoggedUserIds.has(u.id))
-      .forEach((u: any) => { map[u.id] = "full_day"; });
+      .filter((u: any) => !selfLoggedUserIds.has(Number(u.id)))
+      .forEach((u: any) => { map[Number(u.id)] = "full_day"; });
     setBulkDailyMap((prev) => ({ ...prev, ...map }));
   };
 
@@ -580,19 +591,16 @@ const VolunteerAttendanceApp: React.FC = () => {
   const handleMarkAllAbsent = () => {
     const map: Record<number, string> = {};
     filteredDailyUsers
-      .filter((u: any) => !selfLoggedUserIds.has(u.id))
-      .forEach((u: any) => { map[u.id] = "absent"; });
+      .filter((u: any) => !selfLoggedUserIds.has(Number(u.id)))
+      .forEach((u: any) => { map[Number(u.id)] = "absent"; });
     setBulkDailyMap((prev) => ({ ...prev, ...map }));
   };
 
   // ── Admin: Save inline bulk attendance (skip self-logged users) ──
   const handleBulkSaveAttendance = async () => {
     const uid = currentUser?.id || user?.id;
-    // Only save entries that are not self-logged AND are newly marked (not already in DB)
     const entries = Object.entries(bulkDailyMap).filter(
-      ([userId]) =>
-        !selfLoggedUserIds.has(Number(userId)) &&
-        !alreadySavedUserIds.has(Number(userId))
+      ([userId]) => !selfLoggedUserIds.has(Number(userId))
     );
     if (entries.length === 0) {
       Swal.fire("Nothing to save", "Please mark attendance for at least one member.", "info");
@@ -630,7 +638,8 @@ const VolunteerAttendanceApp: React.FC = () => {
     if (saved > 0) {
       Swal.fire({ icon: "success", title: "Success!", text: `Attendance saved for ${saved} member${saved !== 1 ? "s" : ""} successfully`, confirmButtonText: "OK" });
       fetchDashboardMetrics();
-      getAttendance("admin", buildFilters());
+      const d = new Date(attendanceDate + "T00:00:00");
+      getAttendance("admin", { month: d.getMonth() + 1, year: d.getFullYear() });
     }
     if (failed > 0) {
       Swal.fire("Partial Save", `${failed} record(s) could not be saved.`, "warning");
@@ -1448,11 +1457,12 @@ const VolunteerAttendanceApp: React.FC = () => {
 
   // Compute stats for selected member's calendar
   const calendarRecords = useMemo(() => {
-    const uid = filterUserId
-      ? Number(filterUserId)
-      : currentUser?.id || user?.id;
+    const uid =
+      viewMode === "admin" && filterUserId
+        ? Number(filterUserId)
+        : currentUser?.id || user?.id;
     return attendance.filter((r) => Number(r.user_id) === Number(uid));
-  }, [attendance, filterUserId, currentUser, user]);
+  }, [attendance, filterUserId, viewMode, currentUser, user]);
 
   const calendarStats = useMemo(() => {
     return computeCalendarStats(calendarRecords, holidays, month, year);

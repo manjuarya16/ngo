@@ -6,37 +6,60 @@ import type {
 } from "@/interface/donationInterface";
 
 /* ─── DATA CLEARING ─── */
-export const clearDonationTabFields = (data: Donation): Donation => ({
-  ...data,
-  receipt_no: "",
-  donation_date: new Date().toISOString().slice(0, 10),
-  donation_type: "",
-  donation_category: "",
-  payment_mode: "",
-  payment_status: "",
-  amount: undefined,
-  transaction_ref: "",
-  purpose: "",
-  financial_year: "",
-  is_80g_applicable: "Yes",
-  is_fcra_donation: "No",
-  currency: "INR",
-  cheque_number: "",
-  cheque_date: "",
-  bank_name: "",
-  account_holder_name: "",
-  account_number: "",
-  ifsc_code: "",
-  branch_name: "",
-  upi_id: "",
-  gateway_name: "",
-  reference_number: "",
-  payment_date: "",
-  clearance_status: "",
-  recorded_by: "",
-  tax_exemption_ref: "",
-  notes: "",
-});
+export const clearDonationTabFields = (data: Donation): Donation => {
+  const existingProjectRow = (data.donations || []).find((d: any) => Boolean(d.is_project_specific));
+  const isProjectSpecific = Boolean(
+    existingProjectRow ||
+      ((data.donations || []).length > 0 &&
+        (data.donations || []).some((d: any) => Boolean(d.is_project_specific))),
+  );
+  const projectId = isProjectSpecific
+    ? existingProjectRow?.restricted_project_id || data.restricted_project_id || ""
+    : "";
+  const projectName = isProjectSpecific
+    ? existingProjectRow?.restricted_project_name ||
+      existingProjectRow?.project_linked ||
+      data.restricted_project_name ||
+      data.project_linked ||
+      ""
+    : "";
+
+  return {
+    ...data,
+    receipt_no: "",
+    donation_date: new Date().toISOString().slice(0, 10),
+    donation_type: "",
+    donation_category: "",
+    payment_mode: "",
+    payment_status: "",
+    amount: undefined,
+    transaction_ref: "",
+    purpose: "",
+    financial_year: "",
+    is_80g_applicable: "Yes",
+    is_fcra_donation: "No",
+    project_linked: projectName,
+    is_project_specific: isProjectSpecific && Boolean(projectId),
+    restricted_project_id: projectId,
+    restricted_project_name: projectName,
+    currency: "INR",
+    cheque_number: "",
+    cheque_date: "",
+    bank_name: "",
+    account_holder_name: "",
+    account_number: "",
+    ifsc_code: "",
+    branch_name: "",
+    upi_id: "",
+    gateway_name: "",
+    reference_number: "",
+    payment_date: "",
+    clearance_status: "",
+    recorded_by: "",
+    tax_exemption_ref: "",
+    notes: "",
+  };
+};
 
 /* ─── PAYMENT REMARKS ─── */
 export const buildPaymentRemarks = (formData: Donation, baseRemarks = "") => {
@@ -158,8 +181,8 @@ export const getPrimaryDonationSnapshot = (
       ? firstDonation.financial_year || ""
       : formData.financial_year || "",
     is_project_specific: useListRow
-      ? Boolean(firstDonation.is_project_specific || firstDonation.restricted_project_id)
-      : Boolean(formData.is_project_specific || formData.restricted_project_id),
+      ? Boolean(firstDonation.is_project_specific)
+      : Boolean(formData.is_project_specific),
     restricted_project_id: useListRow
       ? firstDonation.restricted_project_id || ""
       : formData.restricted_project_id || "",
@@ -342,6 +365,8 @@ export const getTabData = (
       const donation = getPrimaryDonationSnapshotFn(formData);
 
       return {
+        id: formData.donation_id,
+        donation_id: formData.donation_id,
         receipt_no: donation.receipt_no,
         donation_date: donation.donation_date,
         donation_type: donation.donation_type,
@@ -361,7 +386,7 @@ export const getTabData = (
         recorded_by: formData.recorded_by,
         tax_exemption_ref: formData.tax_exemption_ref,
         notes: donation.notes,
-        branch_id: formData.branch_id,
+        branch_id: formData.branch_id ? Number(formData.branch_id) : null,
         donations: formData.donations || [],
         donation_items: formData.donation_items || [],
         payment_transactions: formData.payment_transactions || [],

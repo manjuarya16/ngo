@@ -8,6 +8,7 @@ import { findAllParent, findMenuItem } from "../helpers/menu";
 // constants
 import { MenuItemTypes } from "../constants/menu";
 import { SimpleCollapse } from "../components/FrostUI";
+import useAdminSidebarStore from "../store/adminSidebarStore";
 
 interface SubMenus {
   item: MenuItemTypes;
@@ -18,6 +19,8 @@ interface SubMenus {
   toggleMenu?: (item: any, status: boolean) => void;
   ensureParentsOpen?: (key: string) => void;
   className?: string;
+  isChild?: boolean;
+  level?: number;
 }
 
 const MenuItemWithChildren = ({
@@ -28,8 +31,10 @@ const MenuItemWithChildren = ({
   openMenuItems,
   toggleMenu,
   ensureParentsOpen,
+  level = 1,
 }: SubMenus) => {
   const open = openMenuItems ? openMenuItems.includes(item.key) : activeMenuItems!.includes(item.key);
+  const isActive = activeMenuItems ? activeMenuItems.includes(item.key) : false;
 
   const toggleMenuItem = (e: React.MouseEvent) => {
     e.preventDefault();
@@ -38,71 +43,117 @@ const MenuItemWithChildren = ({
     if (toggleMenu) toggleMenu(item, status);
   };
 
+  const isTopLevel = level === 1;
+
   return (
     <li className="menu-item">
       <button
         type="button"
-        className={`${linkClassName} ${open ? "open" : ""}`}
+        className={`group w-full flex items-center justify-between px-3 py-2 text-[13.5px] my-0.5 rounded-xl font-medium transition-all duration-150 ${
+          isActive || open
+            ? "text-primary dark:text-primary-300 font-semibold bg-primary/8 dark:bg-primary/15"
+            : "text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-gray-100/70 dark:hover:bg-gray-800/60"
+        } ${linkClassName || ""}`}
         aria-expanded={open}
         data-menu-key={item.key}
+        title={item.label}
         onClick={(e) => toggleMenuItem(e)}
       >
-        {item.icon && (
-          <span className="menu-icon">
-            <i className={item.icon} />
-          </span>
-        )}
-        <span className="menu-text flex-1 text-left truncate pr-2"> {item.label} </span>
-        <span className="ms-auto flex-shrink-0 text-gray-400 transition-all flex items-center">
-          <i className={open ? "mgc_up_line" : "mgc_down_line"} style={{ fontSize: '1.2rem', transition: 'transform 0.3s' }} />
+        <div className="flex items-center gap-2.5 min-w-0 flex-1">
+          {item.icon ? (
+            isTopLevel ? (
+              <span
+                className={`w-7 h-7 rounded-lg flex items-center justify-center text-base transition-colors shrink-0 ${
+                  isActive
+                    ? "bg-primary text-white shadow-2xs"
+                    : "text-slate-500 group-hover:text-primary dark:text-slate-400 dark:group-hover:text-primary bg-gray-100/80 dark:bg-gray-800/80 group-hover:bg-primary/10"
+                }`}
+              >
+                <i className={item.icon} />
+              </span>
+            ) : (
+              <span
+                className={`w-5 h-5 rounded-md flex items-center justify-center text-xs transition-colors shrink-0 ${
+                  isActive
+                    ? "bg-primary text-white"
+                    : "text-slate-400 group-hover:text-primary bg-gray-100 dark:bg-gray-800"
+                }`}
+              >
+                <i className={item.icon} />
+              </span>
+            )
+          ) : (
+            <span
+              className={`w-1.5 h-1.5 rounded-full transition-all shrink-0 me-1 ${
+                isActive ? "bg-primary scale-125" : "bg-gray-300 dark:bg-gray-600 group-hover:bg-gray-500"
+              }`}
+            />
+          )}
+          <span className="menu-text truncate text-left">{item.label}</span>
+        </div>
+        <span className="ms-1 shrink-0 text-gray-400 dark:text-gray-500 transition-transform duration-200 flex items-center">
+          <i
+            className={`mgc_down_line text-xs transition-transform duration-200 ${
+              open ? "rotate-180 text-primary" : ""
+            }`}
+          />
         </span>
       </button>
-      <SimpleCollapse open={open} as="ul" classNames={subMenuClassNames}>
-        {(item.children || []).map((child, idx) => {
-          return (
-            <React.Fragment key={idx}>
-              {child.children ? (
-                <MenuItemWithChildren
-                  item={child}
-                  linkClassName={`menu-link ${
-                    activeMenuItems!.includes(child.key) ? " active" : ""
-                  }`}
-                  activeMenuItems={activeMenuItems}
-                  openMenuItems={openMenuItems}
-                  subMenuClassNames="sub-menu"
-                  toggleMenu={toggleMenu}
-                  ensureParentsOpen={ensureParentsOpen}
-                />
-              ) : (
-                <MenuItem
-                  item={child}
-                  className="menu-item"
-                  linkClassName={`menu-link ${activeMenuItems!.includes(child.key) ? " active" : ""}`}
-                  ensureParentsOpen={ensureParentsOpen}
-                />
-              )}
-            </React.Fragment>
-          );
-        })}
+      <SimpleCollapse open={open} as="ul" classNames={subMenuClassNames || "sub-menu"}>
+        <div className={`border-l border-gray-200/80 dark:border-gray-700/80 ${isTopLevel ? "ml-4 pl-1.5" : "ml-2.5 pl-1"} my-0.5 space-y-0.5`}>
+          {(item.children || []).map((child, idx) => {
+            return (
+              <React.Fragment key={idx}>
+                {child.children ? (
+                  <MenuItemWithChildren
+                    item={child}
+                    level={level + 1}
+                    linkClassName={`menu-link ${
+                      activeMenuItems!.includes(child.key) ? " active" : ""
+                    }`}
+                    activeMenuItems={activeMenuItems}
+                    openMenuItems={openMenuItems}
+                    subMenuClassNames="sub-menu"
+                    toggleMenu={toggleMenu}
+                    ensureParentsOpen={ensureParentsOpen}
+                  />
+                ) : (
+                  <MenuItem
+                    item={child}
+                    level={level + 1}
+                    className="menu-item"
+                    isChild={true}
+                    linkClassName={`menu-link ${activeMenuItems!.includes(child.key) ? " active" : ""}`}
+                    ensureParentsOpen={ensureParentsOpen}
+                  />
+                )}
+              </React.Fragment>
+            );
+          })}
+        </div>
       </SimpleCollapse>
     </li>
   );
 };
 
-const MenuItem = ({ item, linkClassName, ensureParentsOpen }: SubMenus) => {
+const MenuItem = ({ item, linkClassName, isChild, level = 1, ensureParentsOpen }: SubMenus) => {
   return (
-    <li className={"menu-item"}>
+    <li className="menu-item">
       <MenuItemLink
         item={item}
+        level={level}
         className={linkClassName}
+        isChild={isChild}
         ensureParentsOpen={ensureParentsOpen}
       />
     </li>
   );
 };
 
-const MenuItemLink = ({ item, className, ensureParentsOpen }: SubMenus) => {
+const MenuItemLink = ({ item, className, isChild, level = 1, ensureParentsOpen }: SubMenus) => {
   const navigate = useNavigate();
+  const isActive = className?.includes("active");
+  const isTopLevel = level === 1;
 
   const handleClick = (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -114,6 +165,7 @@ const MenuItemLink = ({ item, className, ensureParentsOpen }: SubMenus) => {
 
     e.preventDefault();
     if (ensureParentsOpen) ensureParentsOpen(item.key);
+    useAdminSidebarStore.getState().markModuleViewed(item.key || item.url || "");
     navigate(item.url || "/");
   };
 
@@ -121,16 +173,59 @@ const MenuItemLink = ({ item, className, ensureParentsOpen }: SubMenus) => {
     <a
       href={item.url}
       target={item.target}
-      className={`side-nav-link-ref ${className}`}
+      title={item.label}
+      className={`side-nav-link-ref group flex items-center gap-2.5 px-3 py-1.5 text-[13.5px] my-0.5 rounded-xl font-medium transition-all duration-150 ${
+        isActive
+          ? "text-primary dark:text-primary-300 font-semibold bg-primary/10 dark:bg-primary/15 shadow-2xs"
+          : "text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-gray-100/70 dark:hover:bg-gray-800/60"
+      } ${className || ""}`}
       onClick={handleClick}
       data-menu-key={item.key}
     >
-      {item.icon && (
-        <span className="menu-icon">
-          <i className={item.icon} />
+      {item.icon ? (
+        isTopLevel ? (
+          <span
+            className={`w-7 h-7 rounded-lg flex items-center justify-center text-base transition-colors shrink-0 ${
+              isActive
+                ? "bg-primary text-white shadow-2xs"
+                : "text-slate-500 group-hover:text-primary dark:text-slate-400 dark:group-hover:text-primary bg-gray-100/80 dark:bg-gray-800/80 group-hover:bg-primary/10"
+            }`}
+          >
+            <i className={item.icon} />
+          </span>
+        ) : (
+          <span
+            className={`w-5 h-5 rounded-md flex items-center justify-center text-xs transition-colors shrink-0 ${
+              isActive
+                ? "bg-primary text-white"
+                : "text-slate-400 group-hover:text-primary bg-gray-100 dark:bg-gray-800"
+            }`}
+          >
+            <i className={item.icon} />
+          </span>
+        )
+      ) : isChild ? (
+        <span
+          className={`w-1.5 h-1.5 rounded-full transition-all shrink-0 me-1 ${
+            isActive ? "bg-primary scale-125" : "bg-gray-300 dark:bg-gray-600 group-hover:bg-gray-500"
+          }`}
+        />
+      ) : null}
+      <span className={`menu-text ${level >= 3 ? "whitespace-normal line-clamp-2" : "truncate"} flex-1 text-left`}>
+        {item.label}
+      </span>
+      {item.badge && item.badge.text !== undefined && item.badge.text !== 0 && item.badge.text !== "0" && (
+        <span
+          className={`inline-flex items-center justify-center px-1.5 py-0.5 text-[10px] font-bold rounded-full text-white shadow-2xs shrink-0 ${
+            item.badge.variant || "bg-primary"
+          }`}
+        >
+          {item.badge.text}
         </span>
       )}
-      <span className="menu-text flex-1 text-left truncate pr-2">{item.label}</span>
+      {isActive && isTopLevel && !item.badge && (
+        <span className="w-1.5 h-1.5 rounded-full bg-primary shrink-0"></span>
+      )}
     </a>
   );
 };
@@ -298,6 +393,8 @@ const AppMenu = ({ menuItems }: AppMenuProps) => {
     }
   }, [location, menuItems]);
 
+  const lastVisitedPathRef = useRef<string>("");
+
   useEffect(() => {
     // Apply any previously manually-opened menu keys (short-lived)
     try {
@@ -317,6 +414,14 @@ const AppMenu = ({ menuItems }: AppMenuProps) => {
     activeMenu();
   }, [activeMenu]);
 
+  useEffect(() => {
+    const currentPath = location?.pathname;
+    if (currentPath && currentPath !== lastVisitedPathRef.current) {
+      lastVisitedPathRef.current = currentPath;
+      useAdminSidebarStore.getState().markModuleViewed(currentPath);
+    }
+  }, [location?.pathname]);
+
   return (
     <>
       <ul className="menu" ref={menuRef} id="main-side-menu">
@@ -324,7 +429,9 @@ const AppMenu = ({ menuItems }: AppMenuProps) => {
           return (
             <React.Fragment key={idx}>
               {item.isTitle ? (
-                <li className="menu-title">{item.label}</li>
+                <li className="menu-title px-4 pt-4 pb-1 text-[11px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500 select-none">
+                  {item.label}
+                </li>
               ) : (
                 <>
                               {item.children ? (

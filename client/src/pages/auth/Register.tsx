@@ -43,7 +43,11 @@ const Register = () => {
         .string()
         .required("Please enter Email")
         .email("Please enter valid Email"),
-      password: yup.string().required(("Please enter Password")),
+      password: yup
+        .string()
+        .required("Please enter Password")
+        .min(6, "Password must be at least 6 characters")
+        .max(50, "Password must not exceed 50 characters"),
     })
   );
 

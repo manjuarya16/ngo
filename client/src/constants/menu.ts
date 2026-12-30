@@ -7,13 +7,17 @@ export interface MenuItemTypes {
   parentKey?: string;
   target?: string;
   adminOnly?: boolean;
+  badge?: {
+    variant?: string;
+    text: string | number;
+  };
   children?: MenuItemTypes[];
 }
 
 const MENU_ITEMS: MenuItemTypes[] = [
   {
-    key: "menu",
-    label: "Menu",
+    key: "main-section",
+    label: "Main",
     isTitle: true,
   },
   {
@@ -30,6 +34,11 @@ const MENU_ITEMS: MenuItemTypes[] = [
     icon: "mgc_building_1_line",
     url: "/apps/organization/detail",
     adminOnly: true,
+  },
+  {
+    key: "admin-section",
+    label: "Administration",
+    isTitle: true,
   },
   {
     key: "users",
@@ -70,6 +79,27 @@ const MENU_ITEMS: MenuItemTypes[] = [
     icon: "mgc_department_line",
     url: "/management/departments",
     adminOnly: true,
+  },
+  {
+    key: "subscription-billing",
+    label: "Subscription & Billing",
+    isTitle: false,
+    icon: "mgc_diamond_line",
+    url: "/subscription",
+    adminOnly: true,
+  },
+  {
+    key: "payment-details",
+    label: "Payment Details",
+    isTitle: false,
+    icon: "mgc_bill_line",
+    url: "/payment-details",
+    adminOnly: true,
+  },
+  {
+    key: "operations-section",
+    label: "Operations",
+    isTitle: true,
   },
   {
     key: "Beneficiaries",
@@ -246,16 +276,22 @@ const MENU_ITEMS: MenuItemTypes[] = [
     ],
   },
   {
+    key: "people-section",
+    label: "People & HR",
+    isTitle: true,
+  },
+  {
     key: "volunteer-group",
     label: "Volunteer Management",
     isTitle: false,
-    icon: "mgc_computer_line",
+    icon: "mgc_user_heart_line",
     adminOnly: true,
     children: [
       {
         key: "volunteer-dashboard-item",
         label: "Dashboard",
         isTitle: false,
+        icon: "mgc_home_4_line",
         url: "/apps/volunteer-dashboard",
         parentKey: "volunteer-group",
       },
@@ -338,6 +374,11 @@ const MENU_ITEMS: MenuItemTypes[] = [
     ]
   },
   {
+    key: "system-reports-section",
+    label: "System & Reports",
+    isTitle: true,
+  },
+  {
     key: "email-configuration-group",
     label: "Email Configuration",
     isTitle: false,
@@ -381,39 +422,37 @@ const MENU_ITEMS: MenuItemTypes[] = [
             url: "/apps/beneficiary-dashboard",
             parentKey: "reports-beneficiary-group",
           },
-
-
           {
             key: "reports-new-registration",
-            label: "Beneficiary Registration Report",
+            label: "Registration Report",
             isTitle: false,
             url: "/apps/beneficiary-reports/new-registration",
             parentKey: "reports-beneficiary-group",
           },
           {
             key: "reports-program-enrollment",
-            label: "Program Enrollment Report",
+            label: "Program Enrollment",
             isTitle: false,
             url: "/apps/beneficiary-reports/program-enrollment",
             parentKey: "reports-beneficiary-group",
           },
           {
             key: "reports-benefit-distribution",
-            label: "Benefit Distribution Report",
+            label: "Benefit Distribution",
             isTitle: false,
             url: "/apps/beneficiary-reports/benefit-distribution",
             parentKey: "reports-beneficiary-group",
           },
           {
             key: "reports-benefit-history",
-            label: "Beneficiary Benefit History",
+            label: "Benefit History",
             isTitle: false,
             url: "/apps/beneficiary-reports/benefit-history",
             parentKey: "reports-beneficiary-group",
           },
           {
             key: "reports-item-wise-distribution",
-            label: "Item-wise Distribution Report",
+            label: "Item Distribution",
             isTitle: false,
             url: "/apps/beneficiary-reports/item-wise-distribution",
             parentKey: "reports-beneficiary-group",
@@ -443,22 +482,6 @@ const MENU_ITEMS: MenuItemTypes[] = [
             url: "/apps/volunteers/reports/roster",
             parentKey: "reports-volunteer-group",
           },
-          // {
-          //   key: "reports-volunteer-attendance-summary",
-          //   label: "Attendance Summary",
-          //   isTitle: false,
-          //   icon: "mgc_calendar_line",
-          //   url: "/apps/volunteers/reports/attendance-summary",
-          //   parentKey: "reports-volunteer-group",
-          // },
-          // {
-          //   key: "reports-volunteer-daily-log",
-          //   label: "Daily Attendance Log",
-          //   isTitle: false,
-          //   icon: "mgc_time_line",
-          //   url: "/apps/volunteers/reports/daily-log",
-          //   parentKey: "reports-volunteer-group",
-          // },
           {
             key: "reports-volunteer-assignments",
             label: "Assignments",
@@ -499,14 +522,14 @@ const MENU_ITEMS: MenuItemTypes[] = [
           },
           {
             key: "reports-stock-ledger",
-            label: "Stock Movement Ledger",
+            label: "Stock Movement",
             isTitle: false,
             url: "/apps/stock-reports?type=stock-ledger",
             parentKey: "reports-stock-group",
           },
           {
             key: "reports-stock-summary",
-            label: "Stock Summary (Available Qty)",
+            label: "Available Stock Summary",
             isTitle: false,
             url: "/apps/stock-reports?type=inventory-valuation",
             parentKey: "reports-stock-group",

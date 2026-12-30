@@ -1,17 +1,151 @@
 //
-// buttons.scss
+// buttons.scss - Unified Executive Button Design System
 //
 
 @layer components {
+    // Base button class
     .btn {
-        @apply inline-flex items-center justify-center text-center rounded border border-transparent px-4 py-2 text-sm transition-all font-medium;
+        @apply inline-flex items-center justify-center text-center font-semibold text-sm rounded-xl border border-transparent px-4 py-2 transition-all duration-150 gap-2 select-none;
+        @apply disabled:opacity-50 disabled:cursor-not-allowed disabled:pointer-events-none disabled:shadow-none disabled:active:scale-100;
+        @apply active:scale-[0.98] focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-primary/40 dark:focus-visible:ring-offset-gray-900;
 
-        &.btn-lg {
-            @apply px-5 py-3 text-base;
+        // Size variations
+        &.btn-xs {
+            @apply px-2.5 py-1 text-xs rounded-lg gap-1;
         }
 
         &.btn-sm {
-            @apply px-3.5 py-1.5 text-xs;
+            @apply px-3.5 py-1.5 text-xs rounded-lg gap-1.5;
+        }
+
+        &.btn-md {
+            @apply px-4 py-2 text-sm rounded-xl gap-2;
+        }
+
+        &.btn-lg {
+            @apply px-6 py-2.5 text-sm font-semibold rounded-xl gap-2.5;
+        }
+
+        &.btn-xl {
+            @apply px-8 py-3.5 text-base font-semibold rounded-2xl gap-3;
+        }
+
+        // Icon button variants (equal width and height)
+        &.btn-icon {
+            @apply w-9 h-9 p-0 rounded-xl gap-0 shrink-0 inline-flex items-center justify-center;
+
+            &.btn-icon-xs {
+                @apply w-6 h-6 rounded-md text-xs;
+            }
+
+            &.btn-icon-sm {
+                @apply w-7 h-7 rounded-lg text-xs;
+            }
+
+            &.btn-icon-lg {
+                @apply w-11 h-11 rounded-2xl text-base;
+            }
+        }
+
+        // Solid Color Variants
+        &.btn-primary {
+            @apply bg-primary text-white hover:bg-primary/90 shadow-sm active:bg-primary/95 focus-visible:ring-primary/40;
+        }
+
+        &.btn-secondary {
+            @apply bg-secondary text-white hover:bg-secondary/90 shadow-sm active:bg-secondary/95 focus-visible:ring-secondary/40;
+        }
+
+        &.btn-success {
+            @apply bg-success text-white hover:bg-success/90 shadow-sm active:bg-success/95 focus-visible:ring-success/40;
+        }
+
+        &.btn-danger {
+            @apply bg-danger text-white hover:bg-danger/90 shadow-sm active:bg-danger/95 focus-visible:ring-danger/40;
+        }
+
+        &.btn-warning {
+            @apply bg-warning text-white hover:bg-warning/90 shadow-sm active:bg-warning/95 focus-visible:ring-warning/40;
+        }
+
+        &.btn-info {
+            @apply bg-info text-white hover:bg-info/90 shadow-sm active:bg-info/95 focus-visible:ring-info/40;
+        }
+
+        &.btn-dark {
+            @apply bg-dark text-white hover:bg-dark/90 shadow-sm active:bg-dark/95 focus-visible:ring-dark/40;
+        }
+
+        &.btn-light {
+            @apply bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-200 hover:bg-gray-200 dark:hover:bg-gray-600 border border-gray-200/80 dark:border-gray-600/80 shadow-sm;
+        }
+
+        // Soft / Tonal Variants
+        &.btn-soft-primary {
+            @apply bg-primary/10 text-primary hover:bg-primary hover:text-white dark:bg-primary/20 dark:hover:bg-primary;
+        }
+
+        &.btn-soft-secondary {
+            @apply bg-secondary/10 text-secondary hover:bg-secondary hover:text-white dark:bg-secondary/20 dark:hover:bg-secondary;
+        }
+
+        &.btn-soft-success {
+            @apply bg-success/10 text-success hover:bg-success hover:text-white dark:bg-success/20 dark:hover:bg-success;
+        }
+
+        &.btn-soft-danger {
+            @apply bg-danger/10 text-danger hover:bg-danger hover:text-white dark:bg-danger/20 dark:hover:bg-danger;
+        }
+
+        &.btn-soft-warning {
+            @apply bg-warning/10 text-warning hover:bg-warning hover:text-white dark:bg-warning/20 dark:hover:bg-warning;
+        }
+
+        &.btn-soft-info {
+            @apply bg-info/10 text-info hover:bg-info hover:text-white dark:bg-info/20 dark:hover:bg-info;
+        }
+
+        &.btn-soft-dark {
+            @apply bg-dark/10 text-dark hover:bg-dark hover:text-white dark:bg-gray-700 dark:text-gray-200 dark:hover:bg-gray-600;
+        }
+
+        // Outline Variants
+        &.btn-outline-primary {
+            @apply border-primary text-primary hover:bg-primary hover:text-white shadow-sm;
+        }
+
+        &.btn-outline-secondary {
+            @apply border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 shadow-sm;
+        }
+
+        &.btn-outline-success {
+            @apply border-success text-success hover:bg-success hover:text-white shadow-sm;
+        }
+
+        &.btn-outline-danger {
+            @apply border-danger text-danger hover:bg-danger hover:text-white shadow-sm;
+        }
+
+        &.btn-outline-warning {
+            @apply border-warning text-warning hover:bg-warning hover:text-white shadow-sm;
+        }
+
+        &.btn-outline-info {
+            @apply border-info text-info hover:bg-info hover:text-white shadow-sm;
+        }
+
+        &.btn-outline-dark {
+            @apply border-dark text-dark dark:border-gray-500 dark:text-gray-200 hover:bg-dark hover:text-white dark:hover:bg-gray-700 shadow-sm;
+        }
+
+        // Ghost / Plain
+        &.btn-ghost {
+            @apply text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700/60 hover:text-gray-900 dark:hover:text-gray-100 border-transparent shadow-none;
+        }
+
+        // Link
+        &.btn-link {
+            @apply text-primary hover:underline underline-offset-4 p-0 border-transparent shadow-none bg-transparent hover:bg-transparent active:scale-100;
         }
     }
 }

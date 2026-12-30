@@ -1,9 +1,10 @@
 import pino from "pino";
 import type { Request, Response } from "express";
-import type { PoolClient } from "pg";
+import type { PoolClient, Pool } from "pg";
 
 import pool from "@src/db/db";
 import HttpStatusCodes from "@src/common/constants/HttpStatusCodes";
+import { getActiveOrganizationId } from "@src/common/util/tenantHelper";
 import type { IVolunteerAttendance } from "@src/interfaces/volunteerAttendanceInterface";
 import {
   attendanceSaveSchema,
@@ -21,11 +22,21 @@ import {
 
 const logger = pino();
 
-async function assertMonthNotClosed(connection: PoolClient, date?: string | null): Promise<void> {
+const toLocalYYYYMMDD = (dateVal: any) => {
+  if (!dateVal) return null;
+  const d = new Date(dateVal);
+  if (isNaN(d.getTime())) return null;
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+};
+async function assertMonthNotClosed(connection: PoolClient, date?: string | null, orgId?: number | bigint | null): Promise<void> {
   if (!date) return;
   const targetMonth = String(date).slice(0, 7); // "YYYY-MM"
   const result = await connection.query(
-    `SELECT * FROM public.fn_get_latest_paid_salary_month()`
+    `SELECT * FROM public.fn_get_latest_paid_salary_month($1::bigint)`,
+    [orgId ? Number(orgId) : null]
   );
   const latestPaid = result.rows[0]?.latest_paid;
   if (latestPaid && targetMonth <= latestPaid) {
@@ -38,22 +49,6 @@ const toBooleanOrNull = (value: unknown): boolean | null => {
   if (typeof value === "boolean") return value;
   if (typeof value === "string") return value.toLowerCase() === "true";
   return Boolean(value);
-};
-
-const getPreviousCompletedMonth = (): string => {
-  const date = new Date();
-  date.setDate(1);
-  date.setMonth(date.getMonth() - 1);
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
-};
-
-const formatMonthLabel = (month: string): string => {
-  const [year = 0, monthNumber = 1] = month.split("-").map(Number);
-  return new Intl.DateTimeFormat("en-US", {
-    month: "long",
-    year: "numeric",
-    timeZone: "UTC",
-  }).format(new Date(Date.UTC(year, monthNumber - 1, 1)));
 };
 
 // ─────────────────────────────────────────────────────────────
@@ -199,7 +194,7 @@ const markOdAttendance = async (
   remark: string,
   status: string = "full_day",
 ): Promise<void> => {
-  const dateStr = new Date(dateVal).toISOString().slice(0, 10);
+  const dateStr = toLocalYYYYMMDD(dateVal);
   await pool.query(
     `SELECT public.fn_upsert_od_attendance($1, $2::DATE, $3, $4)`,
     [userId, dateStr, remark, status],
@@ -230,6 +225,25 @@ const getApprovedPaidLeaveDates = async (
   return approvedDates;
 };
 
+const isUserAdmin = async (connectionOrPool: PoolClient | Pool, req: Request): Promise<boolean> => {
+  const user = (req as any).user;
+  if (!user) return false;
+  if (user.is_super_admin === true || user.is_super_admin === "true") return true;
+  if (Number(user.id) === 0 || Number(user.role_id) === 1) return true;
+  if (user.role_name && String(user.role_name).toLowerCase().includes("admin")) return true;
+  if (user.role_id) {
+    try {
+      const res = await connectionOrPool.query("SELECT name FROM public.roles WHERE id = $1 LIMIT 1", [Number(user.role_id)]);
+      if (res.rows.length > 0 && String(res.rows[0].name || '').toLowerCase().includes("admin")) {
+        return true;
+      }
+    } catch (e) {
+      // ignore
+    }
+  }
+  return false;
+};
+
 const getMonthlyAttendance = async (
   req: Request,
   res: Response,
@@ -239,21 +253,30 @@ const getMonthlyAttendance = async (
     connection = await pool.connect();
     const month = req.query.month ? Number(req.query.month) : null;
     const year = req.query.year ? Number(req.query.year) : null;
-    const userId = req.query.user_id ? Number(req.query.user_id) : null;
     const day = req.query.day ? Number(req.query.day) : null;
+    const orgId = getActiveOrganizationId(req);
+
+    const currentUser = (req as any).user;
+    const isAdmin = await isUserAdmin(connection, req);
+
+    // If not admin, enforce that the user can only query their own attendance
+    let userId = req.query.user_id ? Number(req.query.user_id) : null;
+    if (!isAdmin && currentUser?.id) {
+      userId = Number(currentUser.id);
+    }
 
     if (month && year) {
-      await connection.query(`SELECT public.fn_autofill_absent_days($1, $2)`, [month, year]);
+      await connection.query(`SELECT public.fn_autofill_absent_days($1::bigint, $2::integer, $3::integer)`, [orgId, month, year]);
     }
 
     const [result, summaryResult] = await Promise.all([
       connection.query(
-        `SELECT * FROM public.fn_volunteer_attendance_get_monthly($1, $2, $3, $4)`,
-        [month, year, userId, day],
+        `SELECT * FROM public.fn_volunteer_attendance_get_monthly($1::bigint, $2::integer, $3::integer, $4::bigint, $5::integer)`,
+        [orgId, month, year, userId, day],
       ),
       connection.query(
-        `SELECT * FROM public.fn_volunteer_attendance_monthly_summary($1, $2)`,
-        [month, year],
+        `SELECT * FROM public.fn_volunteer_attendance_monthly_summary($1::bigint, $2::integer, $3::integer)`,
+        [orgId, month, year],
       ),
     ]);
 
@@ -284,21 +307,24 @@ const getMonthlyAdminAttendance = async (
     const year = req.query.year ? Number(req.query.year) : null;
     const userId = req.query.user_id ? Number(req.query.user_id) : null;
     const day = req.query.day ? Number(req.query.day) : null;
+    const orgId = getActiveOrganizationId(req);
+
     if (month && year) {
-      await connection.query(`SELECT public.fn_autofill_absent_days($1, $2)`, [month, year]);
+      await connection.query(`SELECT public.fn_autofill_absent_days($1::bigint, $2::integer, $3::integer)`, [orgId, month, year]);
     }
 
     const [result, summaryResult, closedCheck] = await Promise.all([
       connection.query(
-        `SELECT * FROM public.fn_admin_attendance_get_monthly($1, $2, $3, $4)`,
-        [month, year, userId, day],
+        `SELECT * FROM public.fn_admin_attendance_get_monthly($1::bigint, $2::integer, $3::integer, $4::bigint, $5::integer)`,
+        [orgId, month, year, userId, day],
       ),
       connection.query(
-        `SELECT * FROM public.fn_admin_attendance_monthly_summary($1, $2)`,
-        [month, year],
+        `SELECT * FROM public.fn_admin_attendance_monthly_summary($1::bigint, $2::integer, $3::integer)`,
+        [orgId, month, year],
       ),
       connection.query(
-        `SELECT * FROM public.fn_get_latest_paid_salary_month()`,
+        `SELECT * FROM public.fn_get_latest_paid_salary_month($1::bigint)`,
+        [orgId],
       ),
     ]);
 
@@ -336,15 +362,20 @@ const getAttendanceById = async (
   try {
     connection = await pool.connect();
     const result = await connection.query(
-      `SELECT * FROM public.fn_volunteer_attendance_get_by_id($1)`,
-      [req.params.id],
+      `SELECT * FROM public.fn_get_volunteer_attendance_by_id($1)`,
+      [Number(req.params.id)],
     );
-    res.status(HttpStatusCodes.OK).json({
-      success: true,
-      data: result.rows.length ? mapDbToClient(result.rows[0]) : null,
-    });
+    if (!result.rows.length) {
+      res
+        .status(HttpStatusCodes.NOT_FOUND)
+        .json({ success: false, message: "Attendance not found" });
+      return;
+    }
+    res
+      .status(HttpStatusCodes.OK)
+      .json({ success: true, data: mapDbToClient(result.rows[0]) });
   } catch (error: any) {
-    logger.error({ error }, "Error fetching attendance by id");
+    logger.error({ error }, "Error fetching attendance");
     res
       .status(HttpStatusCodes.INTERNAL_SERVER_ERROR)
       .json({ success: false, message: error.message });
@@ -362,15 +393,20 @@ const getAdminAttendanceById = async (
   try {
     connection = await pool.connect();
     const result = await connection.query(
-      `SELECT * FROM public.fn_volunteer_attendance_get_by_id($1)`,
-      [req.params.id],
+      `SELECT * FROM public.fn_get_admin_attendance_by_id($1)`,
+      [Number(req.params.id)],
     );
-    res.status(HttpStatusCodes.OK).json({
-      success: true,
-      data: result.rows.length ? mapDbToClient(result.rows[0]) : null,
-    });
+    if (!result.rows.length) {
+      res
+        .status(HttpStatusCodes.NOT_FOUND)
+        .json({ success: false, message: "Attendance not found" });
+      return;
+    }
+    res
+      .status(HttpStatusCodes.OK)
+      .json({ success: true, data: mapDbToClient(result.rows[0]) });
   } catch (error: any) {
-    logger.error({ error }, "Error fetching admin attendance by id");
+    logger.error({ error }, "Error fetching admin attendance");
     res
       .status(HttpStatusCodes.INTERNAL_SERVER_ERROR)
       .json({ success: false, message: error.message });
@@ -406,11 +442,12 @@ const saveAttendance = async (req: Request, res: Response): Promise<void> => {
       updated_by,
     }: IVolunteerAttendance = parsed.data as any;
 
+    const orgId = getActiveOrganizationId(req);
     connection = await pool.connect();
     await connection.query("BEGIN");
     transactionStarted = true;
 
-    await assertMonthNotClosed(connection, String(attendance_date));
+    await assertMonthNotClosed(connection, String(attendance_date), orgId);
 
     const userCheck = await connection.query(
       `SELECT * FROM public.fn_get_active_user_by_id($1)`,
@@ -431,6 +468,14 @@ const saveAttendance = async (req: Request, res: Response): Promise<void> => {
         updated_by || created_by || null,
       ],
     );
+
+    const savedRow = result.rows[0];
+    if (savedRow?.id && orgId !== null) {
+      await connection.query(
+        "SELECT public.fn_assign_organization('volunteer_attendance', $1::bigint, $2::bigint)",
+        [savedRow.id, orgId],
+      );
+    }
 
     await connection.query("COMMIT");
 
@@ -465,6 +510,7 @@ const deleteAttendance = async (req: Request, res: Response): Promise<void> => {
     await connection.query("BEGIN");
     transactionStarted = true;
 
+    const orgId = getActiveOrganizationId(req);
     const record = await connection.query(
       `SELECT * FROM public.fn_get_attendance_record_date($1)`,
       [Number(req.params.id)],
@@ -472,7 +518,7 @@ const deleteAttendance = async (req: Request, res: Response): Promise<void> => {
     if (record.rows.length) {
       const date = record.rows[0].attendance_date;
       const formattedDate = date instanceof Date ? date.toISOString().split('T')[0] : String(date);
-      await assertMonthNotClosed(connection, formattedDate);
+      await assertMonthNotClosed(connection, formattedDate, orgId);
     }
 
     await connection.query(
@@ -507,6 +553,7 @@ const deleteAdminAttendance = async (
     await connection.query("BEGIN");
     transactionStarted = true;
 
+    const orgId = getActiveOrganizationId(req);
     const record = await connection.query(
       `SELECT * FROM public.fn_get_attendance_record_date($1)`,
       [Number(req.params.id)],
@@ -514,7 +561,7 @@ const deleteAdminAttendance = async (
     if (record.rows.length) {
       const date = record.rows[0].attendance_date;
       const formattedDate = date instanceof Date ? date.toISOString().split('T')[0] : String(date);
-      await assertMonthNotClosed(connection, formattedDate);
+      await assertMonthNotClosed(connection, formattedDate, orgId);
     }
 
     await connection.query(
@@ -544,8 +591,10 @@ const getSettings = async (req: Request, res: Response): Promise<void> => {
   let connection: PoolClient | undefined;
   try {
     connection = await pool.connect();
+    const orgId = getActiveOrganizationId(req);
     const result = await connection.query(
-      `SELECT * FROM public.fn_get_attendance_settings()`,
+      `SELECT * FROM public.fn_get_attendance_settings($1)`,
+      [orgId],
     );
     res
       .status(HttpStatusCodes.OK)
@@ -578,9 +627,11 @@ const saveSettings = async (req: Request, res: Response): Promise<void> => {
     await connection.query("BEGIN");
     transactionStarted = true;
 
+    const orgId = getActiveOrganizationId(req);
     const result = await connection.query(
-      `SELECT * FROM public.fn_save_attendance_settings($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)`,
+      `SELECT * FROM public.fn_save_attendance_settings($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)`,
       [
+        orgId,
         d.office_start_time,
         d.office_end_time,
         d.grace_period_mins,
@@ -645,9 +696,10 @@ const getLeaves = async (req: Request, res: Response): Promise<void> => {
     const normalLeaveType =
       leaveType && leaveType !== "All Types" ? leaveType : null;
 
+    const orgId = getActiveOrganizationId(req);
     const result = await connection.query(
-      `SELECT * FROM public.fn_get_leaves($1, $2, $3, $4, $5)`,
-      [status, normalLeaveType, userId, month, year],
+      `SELECT * FROM public.fn_get_leaves($1, $2, $3, $4, $5, $6)`,
+      [orgId, status, normalLeaveType, userId, month, year],
     );
 
     const mapped = result.rows.map((row: any) => ({
@@ -680,11 +732,11 @@ const saveLeave = async (req: Request, res: Response): Promise<void> => {
       return;
     }
     const data = parsed.data;
-
+    const orgId = getActiveOrganizationId(req);
     connection = await pool.connect();
     
-    await assertMonthNotClosed(connection, String(data.from_date));
-    await assertMonthNotClosed(connection, String(data.to_date));
+    await assertMonthNotClosed(connection, String(data.from_date), orgId);
+    await assertMonthNotClosed(connection, String(data.to_date), orgId);
 
     const userCheck = await connection.query(
       `SELECT * FROM public.fn_get_active_user_by_id($1)`,
@@ -754,6 +806,13 @@ const saveLeave = async (req: Request, res: Response): Promise<void> => {
     }
 
     const leave = result.rows[0];
+    if (leave?.id && orgId !== null) {
+      await connection.query(
+        "SELECT public.fn_assign_organization('volunteer_leaves', $1::bigint, $2::bigint)",
+        [leave.id, orgId],
+      );
+    }
+
     if (leave.status === "approved") {
       await createAttendanceForLeave(
         Number(leave.user_id),
@@ -801,13 +860,14 @@ const updateLeaveStatus = async (
     await connection.query("BEGIN");
     transactionStarted = true;
 
+    const orgId = getActiveOrganizationId(req);
     const record = await connection.query(
       `SELECT * FROM public.fn_get_leave_record_dates($1)`,
       [id],
     );
     if (record.rows.length) {
-      await assertMonthNotClosed(connection, String(record.rows[0].from_date));
-      await assertMonthNotClosed(connection, String(record.rows[0].to_date));
+      await assertMonthNotClosed(connection, String(record.rows[0].from_date), orgId);
+      await assertMonthNotClosed(connection, String(record.rows[0].to_date), orgId);
     }
 
     const result = await connection.query(
@@ -877,13 +937,21 @@ const getCompOd = async (req: Request, res: Response): Promise<void> => {
       [status, userId],
     );
 
-    const mapped = result.rows.map((row: any) => ({
+    let rows = result.rows;
+    const orgId = getActiveOrganizationId(req);
+    if (orgId !== null) {
+      rows = rows.filter(
+        (r: any) => r.organization_id === undefined || r.organization_id === null || Number(r.organization_id) === orgId,
+      );
+    }
+
+    const mapped = rows.map((row: any) => ({
       ...row,
       date_worked: row.date_worked
-        ? new Date(row.date_worked).toISOString().slice(0, 10)
+        ? toLocalYYYYMMDD(row.date_worked)
         : null,
       avail_comp_off_on: row.avail_comp_off_on
-        ? new Date(row.avail_comp_off_on).toISOString().slice(0, 10)
+        ? toLocalYYYYMMDD(row.avail_comp_off_on)
         : null,
     }));
 
@@ -911,12 +979,13 @@ const saveCompOd = async (req: Request, res: Response): Promise<void> => {
       return;
     }
     const data = parsed.data;
+    const orgId = getActiveOrganizationId(req);
 
     connection = await pool.connect();
     await connection.query("BEGIN");
     transactionStarted = true;
 
-    await assertMonthNotClosed(connection, String(data.avail_comp_off_on));
+    await assertMonthNotClosed(connection, String(data.avail_comp_off_on), orgId);
 
     const userCheck = await connection.query(
       `SELECT * FROM public.fn_get_active_user_by_id($1)`,
@@ -958,7 +1027,14 @@ const saveCompOd = async (req: Request, res: Response): Promise<void> => {
     }
 
     const reqVal = result.rows[0];
-    if (reqVal.status === "approved") {
+    if (reqVal?.id && orgId !== null) {
+      await connection.query(
+        "SELECT public.fn_assign_organization('volunteer_comp_od_requests', $1::bigint, $2::bigint)",
+        [reqVal.id, orgId],
+      );
+    }
+
+    if (reqVal && reqVal.status === "approved") {
       if (reqVal.request_type === "On Duty (OD)" && reqVal.date_worked) {
         await markOdAttendance(
           reqVal.user_id,
@@ -995,7 +1071,7 @@ const saveCompOd = async (req: Request, res: Response): Promise<void> => {
   }
 };
 
-// PATCH /attendance/comp-od/status
+// PATCH /attendance/comp-od/:id/status
 const updateCompOdStatus = async (
   req: Request,
   res: Response,
@@ -1003,6 +1079,7 @@ const updateCompOdStatus = async (
   let connection: PoolClient | undefined;
   let transactionStarted = false;
   try {
+    const id = Number(req.params.id);
     const parsed = compOdStatusSchema.safeParse(req.body);
     if (!parsed.success) {
       res
@@ -1010,18 +1087,19 @@ const updateCompOdStatus = async (
         .json({ success: false, message: parsed.error.message });
       return;
     }
-    const { id, status, updated_by } = parsed.data;
+    const { status, updated_by } = parsed.data;
 
     connection = await pool.connect();
     await connection.query("BEGIN");
     transactionStarted = true;
 
+    const orgId = getActiveOrganizationId(req);
     const record = await connection.query(
       `SELECT * FROM public.fn_get_comp_od_record_date($1)`,
       [id],
     );
     if (record.rows.length) {
-      await assertMonthNotClosed(connection, String(record.rows[0].avail_comp_off_on));
+      await assertMonthNotClosed(connection, String(record.rows[0].avail_comp_off_on), orgId);
     }
 
     const result = await connection.query(
@@ -1063,7 +1141,7 @@ const updateCompOdStatus = async (
           `SELECT public.fn_delete_od_attendance($1, $2::DATE)`,
           [
             Number(reqVal.user_id),
-            new Date(reqVal.date_worked).toISOString().slice(0, 10),
+            toLocalYYYYMMDD(reqVal.date_worked),
           ],
         );
       } else if (
@@ -1074,7 +1152,7 @@ const updateCompOdStatus = async (
           `SELECT public.fn_delete_od_attendance($1, $2::DATE)`,
           [
             Number(reqVal.user_id),
-            new Date(reqVal.avail_comp_off_on).toISOString().slice(0, 10),
+            toLocalYYYYMMDD(reqVal.avail_comp_off_on),
           ],
         );
       }
@@ -1104,10 +1182,14 @@ const getShifts = async (req: Request, res: Response): Promise<void> => {
   let connection: PoolClient | undefined;
   try {
     connection = await pool.connect();
+    const orgId = getActiveOrganizationId(req);
     const result = await connection.query(
-      `SELECT * FROM public.fn_get_shifts()`,
+      `SELECT * FROM public.fn_get_shifts($1)`,
+      [orgId]
     );
-    res.status(HttpStatusCodes.OK).json({ success: true, data: result.rows });
+    const rows = result.rows;
+
+    res.status(HttpStatusCodes.OK).json({ success: true, data: rows });
   } catch (error: any) {
     logger.error({ error }, "Error fetching shifts");
     res
@@ -1157,10 +1239,19 @@ const saveShift = async (req: Request, res: Response): Promise<void> => {
       );
     }
 
+    const savedShift = result.rows[0];
+    const orgId = getActiveOrganizationId(req);
+    if (savedShift?.id && orgId !== null) {
+      await connection.query(
+        "SELECT public.fn_assign_organization('volunteer_shifts', $1::bigint, $2::bigint)",
+        [savedShift.id, orgId],
+      );
+    }
+
     await connection.query("COMMIT");
     res
       .status(HttpStatusCodes.CREATED)
-      .json({ success: true, data: result.rows[0] });
+      .json({ success: true, data: savedShift });
   } catch (error: any) {
     if (connection && transactionStarted) await connection.query("ROLLBACK");
     logger.error({ error }, "Error saving shift");
@@ -1219,17 +1310,21 @@ const getShiftAssignments = async (
   let connection: PoolClient | undefined;
   try {
     connection = await pool.connect();
+    const orgId = getActiveOrganizationId(req);
     const result = await connection.query(
-      `SELECT * FROM public.fn_get_shift_assignments()`,
+      `SELECT * FROM public.fn_get_shift_assignments($1)`,
+      [orgId]
     );
 
-    const mapped = result.rows.map((row: any) => ({
+    const rows = result.rows;
+
+    const mapped = rows.map((row: any) => ({
       ...row,
       effective_from: row.effective_from
-        ? new Date(row.effective_from).toISOString().slice(0, 10)
+        ? toLocalYYYYMMDD(row.effective_from)
         : null,
       effective_to: row.effective_to
-        ? new Date(row.effective_to).toISOString().slice(0, 10)
+        ? toLocalYYYYMMDD(row.effective_to)
         : null,
     }));
 
@@ -1312,10 +1407,19 @@ const saveShiftAssignment = async (
       );
     }
 
+    const savedAssignment = result.rows[0];
+    const orgId = getActiveOrganizationId(req);
+    if (savedAssignment?.id && orgId !== null) {
+      await connection.query(
+        "SELECT public.fn_assign_organization('volunteer_shift_assignments', $1::bigint, $2::bigint)",
+        [savedAssignment.id, orgId],
+      );
+    }
+
     await connection.query("COMMIT");
     res
       .status(HttpStatusCodes.CREATED)
-      .json({ success: true, data: result.rows[0] });
+      .json({ success: true, data: savedAssignment });
   } catch (error: any) {
     if (connection && transactionStarted) await connection.query("ROLLBACK");
     logger.error({ error }, "Error saving shift assignment");
@@ -1382,8 +1486,10 @@ const getHolidays = async (req: Request, res: Response): Promise<void> => {
   let connection: PoolClient | undefined;
   try {
     connection = await pool.connect();
+    const orgId = getActiveOrganizationId(req);
     const result = await connection.query(
-      `SELECT * FROM public.fn_get_holidays()`,
+      `SELECT * FROM public.fn_get_holidays($1)`,
+      [orgId],
     );
     const mapped = result.rows.map((row: any) => ({
       ...row,
@@ -1420,31 +1526,26 @@ const saveHoliday = async (req: Request, res: Response): Promise<void> => {
     await connection.query("BEGIN");
     transactionStarted = true;
 
+    const orgId = getActiveOrganizationId(req);
     let result;
     if (id) {
       result = await connection.query(
-        `SELECT * FROM public.fn_update_holiday($1,$2,$3,$4,$5)`,
-        [id, holiday_date, holiday_name, holiday_type, applicableTo],
+        `SELECT * FROM public.fn_update_holiday($1,$2,$3,$4,$5,$6)`,
+        [id, orgId, holiday_date, holiday_name, holiday_type, applicableTo],
       );
-      if (!result.rows.length) {
-        await connection.query("ROLLBACK");
-        transactionStarted = false;
-        res
-          .status(HttpStatusCodes.NOT_FOUND)
-          .json({ success: false, message: "Holiday not found" });
-        return;
-      }
     } else {
       result = await connection.query(
-        `SELECT * FROM public.fn_insert_holiday($1,$2,$3,$4)`,
-        [holiday_date, holiday_name, holiday_type, applicableTo],
+        `SELECT * FROM public.fn_insert_holiday($1,$2,$3,$4,$5)`,
+        [orgId, holiday_date, holiday_name, holiday_type, applicableTo],
       );
     }
+
+    const savedHoliday = result.rows[0];
 
     await connection.query("COMMIT");
     res
       .status(HttpStatusCodes.CREATED)
-      .json({ success: true, data: result.rows[0] });
+      .json({ success: true, data: savedHoliday });
   } catch (error: any) {
     if (connection && transactionStarted) await connection.query("ROLLBACK");
     logger.error({ error }, "Error saving holiday");
@@ -1503,18 +1604,21 @@ const getDashboardMetrics = async (
   let connection: PoolClient | undefined;
   try {
     connection = await pool.connect();
-    const todayStr = new Date().toISOString().slice(0, 10);
+    const todayStr = toLocalYYYYMMDD(new Date());
 
+    const orgId = getActiveOrganizationId(req);
     const [staffCountResult, attendanceResult, monthlyTrendResult] = await Promise.all([
       connection.query<{ count: string }>(
-        `SELECT public.fn_get_active_staff_count() AS count`,
+        `SELECT public.fn_get_active_staff_count($1) AS count`,
+        [orgId]
       ),
       connection.query(
-        `SELECT attendance_status, cnt FROM public.fn_get_today_attendance_counts($1::DATE)`,
-        [todayStr],
+        `SELECT attendance_status, cnt FROM public.fn_get_today_attendance_counts($1::DATE, $2)`,
+        [todayStr, orgId],
       ),
       connection.query(
-        `SELECT * FROM public.fn_get_monthly_attendance_trend()`
+        `SELECT * FROM public.fn_get_monthly_attendance_trend($1)`,
+        [orgId]
       ),
     ]);
 
@@ -1595,11 +1699,13 @@ const bulkMarkPresent = async (req: Request, res: Response): Promise<void> => {
     await connection.query("BEGIN");
     transactionStarted = true;
 
-    const todayStr = new Date().toISOString().slice(0, 10);
-    await assertMonthNotClosed(connection, todayStr);
+    const todayStr = toLocalYYYYMMDD(new Date());
+    const orgId = getActiveOrganizationId(req);
+    await assertMonthNotClosed(connection, todayStr, orgId);
     
     const createdBy = Number((req as any).user?.id || 1) || 1;
-    await connection.query(`SELECT public.fn_bulk_mark_present($1::DATE, $2)`, [
+    await connection.query(`SELECT public.fn_bulk_mark_present($1, $2::DATE, $3)`, [
+      orgId,
       todayStr,
       createdBy,
     ]);
@@ -1632,13 +1738,13 @@ const getReports = async (req: Request, res: Response): Promise<void> => {
     const year = req.query.year ? Number(req.query.year) : null;
     const dept = req.query.department ? String(req.query.department) : null;
 
+    const orgId = getActiveOrganizationId(req);
     if (month && year) {
-      await connection.query(`SELECT public.fn_autofill_absent_days($1, $2)`, [month, year]);
+      await connection.query(`SELECT public.fn_autofill_absent_days($1, $2, $3)`, [orgId, month, year]);
     }
-
     const usersResult = await connection.query(
-      `SELECT * FROM public.fn_get_active_users($1)`,
-      [dept],
+      `SELECT * FROM public.fn_get_active_users($1, $2)`,
+      [dept, orgId],
     );
 
     const roleFilter = req.query.role ? String(req.query.role).toLowerCase() : null;
@@ -1742,18 +1848,28 @@ const getMyOvertime = async (req: Request, res: Response): Promise<void> => {
   let connection: PoolClient | undefined;
   try {
     connection = await pool.connect();
-    const userId = req.query.user_id ? Number(req.query.user_id) : null;
+    const currentUser = (req as any).user;
+    const isAdmin = await isUserAdmin(connection, req);
+    const userId = !isAdmin ? (currentUser?.id ? Number(currentUser.id) : null) : (req.query.user_id ? Number(req.query.user_id) : null);
     const status = req.query.status ? String(req.query.status) : null;
+    const orgId = getActiveOrganizationId(req);
 
     const result = await connection.query(
-      `SELECT * FROM public.fn_get_overtime($1, $2)`,
-      [userId, status],
+      `SELECT * FROM public.fn_get_overtime($1, $2, $3)`,
+      [userId, status, orgId],
     );
 
-    const mapped = result.rows.map((row: any) => ({
+    let rows = result.rows;
+    if (orgId !== null) {
+      rows = rows.filter(
+        (r: any) => r.organization_id === undefined || r.organization_id === null || Number(r.organization_id) === orgId,
+      );
+    }
+
+    const mapped = rows.map((row: any) => ({
       ...row,
       ot_date: row.ot_date
-        ? new Date(row.ot_date).toISOString().slice(0, 10)
+        ? toLocalYYYYMMDD(row.ot_date)
         : null,
       in_time: row.in_time ? row.in_time.slice(0, 5) : row.in_time,
       out_time: row.out_time ? row.out_time.slice(0, 5) : row.out_time,
@@ -1785,10 +1901,18 @@ const getPendingOvertime = async (
       `SELECT * FROM public.fn_get_pending_overtime()`,
     );
 
-    const mapped = result.rows.map((row: any) => ({
+    let rows = result.rows;
+    const orgId = getActiveOrganizationId(req);
+    if (orgId !== null) {
+      rows = rows.filter(
+        (r: any) => r.organization_id === undefined || r.organization_id === null || Number(r.organization_id) === orgId,
+      );
+    }
+
+    const mapped = rows.map((row: any) => ({
       ...row,
       ot_date: row.ot_date
-        ? new Date(row.ot_date).toISOString().slice(0, 10)
+        ? toLocalYYYYMMDD(row.ot_date)
         : null,
       in_time: row.in_time ? row.in_time.slice(0, 5) : row.in_time,
       out_time: row.out_time ? row.out_time.slice(0, 5) : row.out_time,
@@ -1821,12 +1945,13 @@ const saveOvertime = async (req: Request, res: Response): Promise<void> => {
       return;
     }
     const data = parsed.data;
+    const orgId = getActiveOrganizationId(req);
 
     connection = await pool.connect();
     await connection.query("BEGIN");
     transactionStarted = true;
 
-    await assertMonthNotClosed(connection, String(data.ot_date));
+    await assertMonthNotClosed(connection, String(data.ot_date), orgId);
 
     let result;
     if (data.id) {
@@ -1860,6 +1985,14 @@ const saveOvertime = async (req: Request, res: Response): Promise<void> => {
           data.created_by,
           data.updated_by,
         ],
+      );
+    }
+
+    const savedOt = result.rows[0];
+    if (savedOt?.id && orgId !== null) {
+      await connection.query(
+        "SELECT public.fn_assign_organization('volunteer_overtime', $1::bigint, $2::bigint)",
+        [savedOt.id, orgId],
       );
     }
 
@@ -1904,12 +2037,13 @@ const approveOvertime = async (req: Request, res: Response): Promise<void> => {
     await connection.query("BEGIN");
     transactionStarted = true;
 
+    const orgId = getActiveOrganizationId(req);
     const otCheck = await connection.query(
       `SELECT * FROM public.fn_get_overtime_record_date($1)`,
       [id],
     );
     if (otCheck.rows.length) {
-      await assertMonthNotClosed(connection, String(otCheck.rows[0].ot_date));
+      await assertMonthNotClosed(connection, String(otCheck.rows[0].ot_date), orgId);
     }
 
     const result = await connection.query(
@@ -2017,8 +2151,10 @@ const getSalarySettings = async (
   let connection: PoolClient | undefined;
   try {
     connection = await pool.connect();
+    const orgId = getActiveOrganizationId(req);
     const settingsResult = await connection.query(
-      "SELECT * FROM public.fn_get_salary_settings()",
+      "SELECT * FROM public.fn_get_salary_settings($1)",
+      [orgId],
     );
     res
       .status(HttpStatusCodes.OK)
@@ -2033,148 +2169,51 @@ const getSalarySettings = async (
   }
 };
 
-// POST /salary/settings
-const saveSalarySettings = async (
-  req: Request,
-  res: Response,
-): Promise<void> => {
-  let connection: PoolClient | undefined;
-  let transactionStarted = false;
-  try {
-    const salarySettingsData = req.body;
-
-    connection = await pool.connect();
-    await connection.query("BEGIN");
-    transactionStarted = true;
-
-    const updateResult = await connection.query(
-      `SELECT * FROM public.fn_save_salary_settings($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27)`,
-      [
-        salarySettingsData.basic_pct,
-        salarySettingsData.hra_pct,
-        salarySettingsData.transport_allowance,
-        salarySettingsData.medical_allowance,
-        salarySettingsData.special_allowance,
-        salarySettingsData.overtime_rate,
-        salarySettingsData.absent_deduction_basis,
-        salarySettingsData.half_day_deduction,
-        salarySettingsData.late_deduction_fixed,
-        salarySettingsData.late_allowed_days,
-        salarySettingsData.pf_employee_pct,
-        salarySettingsData.pf_employer_pct,
-        salarySettingsData.professional_tax,
-        salarySettingsData.apply_pf_on_basic,
-        salarySettingsData.exclude_volunteers_pf_esi,
-        salarySettingsData.auto_generate_slip,
-        salarySettingsData.email_slip,
-        salarySettingsData.daily_wage_rate,
-        salarySettingsData.daily_wage_ot_rate,
-        salarySettingsData.daily_wage_weekly_off,
-        salarySettingsData.daily_wage_apply_esi,
-        salarySettingsData.daily_wage_allow_override,
-        salarySettingsData.vol_stipend_rate,
-        salarySettingsData.vol_stipend_deduction_basis,
-        salarySettingsData.vol_stipend_deduction_fixed,
-        salarySettingsData.vol_stipend_pay_date,
-        salarySettingsData.vol_stipend_send_receipt,
-      ],
-    );
-
-    await connection.query("COMMIT");
-    res.status(HttpStatusCodes.OK).json({
-      success: true,
-      message: "Settings saved successfully",
-      data: updateResult.rows[0],
-    });
-  } catch (error: any) {
-    if (connection && transactionStarted) await connection.query("ROLLBACK");
-    logger.error({ error }, "Error saving salary settings");
-    res.status(HttpStatusCodes.INTERNAL_SERVER_ERROR).json({
-      success: false,
-      message: error.message || "Failed to save salary settings",
-    });
-  } finally {
-    connection?.release();
-  }
-};
-
-// POST /salary/calculate
-const calculateMonthlySalary = async (
-  req: Request,
-  res: Response,
-): Promise<void> => {
+// Internal helper to compute and save monthly payroll
+const internalCalculateMonthlyPayroll = async (
+  month: string,
+  orgId: number | null,
+  userIdExecuting: number = 1,
+): Promise<{ processed: any[]; skipped: number }> => {
   let connection: PoolClient | undefined;
   try {
-    const month = String(req.body.month ?? "");
-    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) {
-      res.status(HttpStatusCodes.BAD_REQUEST).json({
-        success: false,
-        message: "A valid salary month is required.",
-      });
-      return;
-    }
-
-    const previousCompletedMonth = getPreviousCompletedMonth();
-    if (month > previousCompletedMonth) {
-      res.status(HttpStatusCodes.BAD_REQUEST).json({
-        success: false,
-        message: `Salary calculation is only available for ${formatMonthLabel(previousCompletedMonth)} or an earlier month with pending salaries.`,
-      });
-      return;
-    }
-
-    // Use pool for initial reads (no transaction needed)
     const [salarySettingsResult, attendanceSettingsResult, shiftAssignmentsResult, existingSalariesResult] = await Promise.all([
-      pool.query("SELECT * FROM public.fn_get_salary_settings()"),
-      pool.query("SELECT * FROM public.fn_get_attendance_settings()"),
-      pool.query("SELECT * FROM public.fn_get_shift_assignments()"),
-      pool.query("SELECT * FROM public.fn_get_salaries_by_month($1)", [month])
+      pool.query("SELECT * FROM public.fn_get_salary_settings($1)", [orgId]),
+      pool.query("SELECT * FROM public.fn_get_attendance_settings($1)", [orgId]),
+      pool.query("SELECT * FROM public.fn_get_shift_assignments($1)", [orgId]),
+      pool.query("SELECT * FROM public.fn_get_salaries_by_month($1, $2)", [month, orgId])
     ]);
 
     let usersResult;
     try {
       usersResult = await pool.query(
-        "SELECT * FROM public.fn_get_users_for_salary_calculation_with_assignments($1)",
-        [month],
+        "SELECT * FROM public.fn_get_users_for_salary_calculation_with_assignments($1, $2)",
+        [orgId, month],
       );
     } catch (error: any) {
       if (error?.code !== "42883") throw error;
       usersResult = await pool.query(
-        "SELECT * FROM public.fn_get_users_for_salary_calculation()",
+        "SELECT * FROM public.fn_get_users_for_salary_calculation($1)",
+        [orgId],
       );
     }
 
-    const salarySettings = salarySettingsResult.rows[0];
+    const salarySettings = salarySettingsResult.rows[0] || {};
     const attendanceSettings = attendanceSettingsResult.rows[0] || {};
     const shiftAssignments = shiftAssignmentsResult.rows;
     const existingSalaries = existingSalariesResult.rows;
     const activeUsers = usersResult.rows;
-    const hasPendingSalaries = existingSalaries.some(
-      (salary: any) => String(salary.status).toLowerCase() === "pending",
-    );
-
-    if (
-      (month < previousCompletedMonth && !hasPendingSalaries) ||
-      (month === previousCompletedMonth &&
-        existingSalaries.length > 0 &&
-        !hasPendingSalaries)
-    ) {
-      res.status(HttpStatusCodes.BAD_REQUEST).json({
-        success: false,
-        message: `No pending salaries are available for ${formatMonthLabel(month)}.`,
-      });
-      return;
-    }
 
     let skippedPaidCount = 0;
     const usersToProcess = activeUsers.filter((u: any) => {
-      const existing = existingSalaries.find((es: any) => Number(es.user_id) === Number(u.id));
-      if (!existing) return existingSalaries.length === 0;
-      if (String(existing.status).toLowerCase() === "paid") {
+      const uId = Number(u.id || u.user_id);
+      if (!uId || isNaN(uId)) return false;
+      const existing = existingSalaries.find((es: any) => Number(es.user_id) === uId);
+      if (existing && existing.status === 'paid') {
         skippedPaidCount++;
         return false;
       }
-      return String(existing.status).toLowerCase() === "pending";
+      return true;
     });
 
     const parseTimeToMinutes = (timeString: string) => {
@@ -2186,10 +2225,10 @@ const calculateMonthlySalary = async (
     const processedSalaries: any[] = [];
 
     for (const user of usersToProcess) {
-      // Use single client per user to avoid connection exhaustion
       connection = await pool.connect();
       try {
-        const userId = Number(user.id);
+        const userId = Number(user.id || user.user_id);
+        if (!userId || isNaN(userId)) continue;
 
         const userShift = shiftAssignments.find(s => Number(s.user_id) === userId);
         const effectiveStartTime = userShift?.start_time || attendanceSettings.office_start_time || "09:30";
@@ -2234,7 +2273,6 @@ const calculateMonthlySalary = async (
           month,
         );
 
-        // Holidays are global for all users and should never create salary deductions.
         const applicableHolidayDates = new Set<string>();
         for (const h of holidayResult.rows) {
           const date = formatDateOnly(h.holiday_date);
@@ -2287,10 +2325,10 @@ const calculateMonthlySalary = async (
           ) {
             presentDays += 0.5;
             if (isHoliday) paidHolidayDays += 0.5;
-            else if (!isWeekend) absentDays += 0.5; // the other half is unpaid unless weekend
+            else if (!isWeekend) absentDays += 0.5;
           } else if (attendanceStatus === "absent") {
             if (isHoliday) paidHolidayDays += 1.0;
-            else if (!isWeekend) absentDays += 1.0; // weekends are not absent
+            else if (!isWeekend) absentDays += 1.0;
           } else if (attendanceStatus === "leave") {
             if (isHoliday) paidHolidayDays += 1.0;
             else if (isApprovedPaidLeave) {
@@ -2357,7 +2395,7 @@ const calculateMonthlySalary = async (
         let weekendsCount = 0;
         for (let d = 1; d <= calendarDays; d++) {
           const date = new Date(year, monthNum - 1, d);
-          const dayOfWeek = date.getDay(); // 0 = Sunday, 6 = Saturday
+          const dayOfWeek = date.getDay();
           if ((dayOfWeek === 0 && checkSunday) || (dayOfWeek === 6 && checkSaturday)) {
             weekendsCount++;
           }
@@ -2376,47 +2414,28 @@ const calculateMonthlySalary = async (
         const workingDaysLimit = Math.max(calendarDays - weekendsCount - holidayCount, 1);
 
         if (userType === "staff") {
-          if (grossSalary <= 0) grossSalary = 30000.0;
-          const assignedBaseSalary = grossSalary;
+          const assignedBaseSalary = Math.max(0, grossSalary);
           basicPay = Number(
             (
-              (assignedBaseSalary * Number(salarySettings.basic_pct)) /
+              (assignedBaseSalary * Number(salarySettings.basic_pct || 40)) /
               100
             ).toFixed(2),
           );
           hraAllowance = Number(
             (
-              (assignedBaseSalary * Number(salarySettings.hra_pct)) /
+              (assignedBaseSalary * Number(salarySettings.hra_pct || 20)) /
               100
             ).toFixed(2),
           );
 
-          transportAllowance = Number(user.transport_allowance || 0);
-          medicalAllowance = Number(user.medical_allowance || 0);
-          specialAllowance = Number(user.special_allowance || 0);
-
-          if (
-            transportAllowance === 0 &&
-            medicalAllowance === 0 &&
-            specialAllowance === 0
-          ) {
-            try {
-              const allowancesResult = await connection.query(
-                `SELECT * FROM public.fn_get_user_allowances_for_salary($1, $2)`,
-                [userId, month],
-              );
-
-              if (allowancesResult.rows.length > 0) {
-                const allowances = allowancesResult.rows[0];
-                transportAllowance = Number(
-                  allowances.transport_allowance || 0,
-                );
-                medicalAllowance = Number(allowances.medical_allowance || 0);
-                specialAllowance = Number(allowances.special_allowance || 0);
-              }
-            } catch (error: any) {
-              if (error?.code !== "42883") throw error;
-            }
+          if (user.assignment_id) {
+            transportAllowance = Number(user.transport_allowance || 0);
+            medicalAllowance = Number(user.medical_allowance || 0);
+            specialAllowance = Number(user.special_allowance || 0);
+          } else {
+            transportAllowance = Number(salarySettings.transport_allowance || 0);
+            medicalAllowance = Number(salarySettings.medical_allowance || 0);
+            specialAllowance = Number(salarySettings.special_allowance || 0);
           }
 
           grossSalary = Number(
@@ -2431,19 +2450,18 @@ const calculateMonthlySalary = async (
           const staffOvertimeRate =
             Number(user.overtime_rate) > 0
               ? Number(user.overtime_rate)
-              : Number(salarySettings.overtime_rate);
+              : Number(salarySettings.overtime_rate || 0);
           overtimePay = Number((overtimeHours * staffOvertimeRate).toFixed(2));
 
           const perDayRate = grossSalary / workingDaysLimit;
           absentDeduction = Number((absentDays * perDayRate).toFixed(2));
 
-
-          if (lateDaysCount > Number(salarySettings.late_allowed_days)) {
+          if (lateDaysCount > Number(salarySettings.late_allowed_days || 2)) {
             const deductibleLates =
-              lateDaysCount - Number(salarySettings.late_allowed_days);
+              lateDaysCount - Number(salarySettings.late_allowed_days || 2);
             lateDeduction = Number(
               (
-                deductibleLates * Number(salarySettings.late_deduction_fixed)
+                deductibleLates * Number(salarySettings.late_deduction_fixed || 100)
               ).toFixed(2),
             );
           }
@@ -2455,36 +2473,37 @@ const calculateMonthlySalary = async (
           if (staffPfApplicable) {
             pfEmployee = Number(
               (
-                (pfBasisAmount * Number(salarySettings.pf_employee_pct)) /
+                (pfBasisAmount * Number(salarySettings.pf_employee_pct || 12)) /
                 100
               ).toFixed(2),
             );
             pfEmployer = Number(
               (
-                (pfBasisAmount * Number(salarySettings.pf_employer_pct)) /
+                (pfBasisAmount * Number(salarySettings.pf_employer_pct || 12)) /
                 100
               ).toFixed(2),
             );
           }
 
-          // ESI calculations removed
-
           professionalTax =
-            grossSalary > 10000 ? Number(salarySettings.professional_tax) : 0;
-          totalDeductions =
-            absentDeduction +
-            lateDeduction +
-            pfEmployee +
-            esiEmployee +
-            professionalTax +
-            tdsAmount;
-          netPay = grossSalary + overtimePay - totalDeductions;
-          costToCompany = grossSalary + overtimePay + pfEmployer + esiEmployer;
+            grossSalary > 10000 ? Number(salarySettings.professional_tax || 200) : 0;
+          totalDeductions = Number(
+            (
+              absentDeduction +
+              lateDeduction +
+              pfEmployee +
+              esiEmployee +
+              professionalTax +
+              tdsAmount
+            ).toFixed(2)
+          );
+          netPay = Math.max(0, Number((grossSalary + overtimePay - totalDeductions).toFixed(2)));
+          costToCompany = Number((grossSalary + overtimePay + pfEmployer + esiEmployer).toFixed(2));
         } else if (userType === "daily_wage") {
           const dailyRate =
             Number(user.base_gross) > 0
               ? Number(user.base_gross)
-              : Number(salarySettings.daily_wage_rate);
+              : Number(salarySettings.daily_wage_rate || 500);
           const payableDays =
             presentDays + paidHolidayDays + approvedPaidLeaveDays;
           basicPay = Number((payableDays * dailyRate).toFixed(2));
@@ -2502,23 +2521,18 @@ const calculateMonthlySalary = async (
           const dailyWageOvertimeRate =
             Number(user.overtime_rate) > 0
               ? Number(user.overtime_rate)
-              : Number(salarySettings.daily_wage_ot_rate);
+              : Number(salarySettings.daily_wage_ot_rate || 75);
           overtimePay = Number(
             (overtimeHours * dailyWageOvertimeRate).toFixed(2),
           );
-          const dailyWageEsiApplicable =
-            user.esi_applicable === null || user.esi_applicable === undefined
-              ? salarySettings.daily_wage_apply_esi
-              : Boolean(user.esi_applicable);
-          // ESI calculations removed
-          totalDeductions = esiEmployee + tdsAmount;
-          netPay = grossSalary + overtimePay - totalDeductions;
-          costToCompany = grossSalary + overtimePay + esiEmployer;
+          totalDeductions = Number((esiEmployee + tdsAmount).toFixed(2));
+          netPay = Math.max(0, Number((grossSalary + overtimePay - totalDeductions).toFixed(2)));
+          costToCompany = Number((grossSalary + overtimePay + esiEmployer).toFixed(2));
         } else if (userType === "volunteer") {
           const stipendRate =
             Number(user.base_gross) > 0
               ? Number(user.base_gross)
-              : Number(salarySettings.vol_stipend_rate);
+              : Number(salarySettings.vol_stipend_rate || 8000);
           transportAllowance = Number(user.transport_allowance || 0);
           medicalAllowance = Number(user.medical_allowance || 0);
           specialAllowance = Number(user.special_allowance || 0);
@@ -2534,15 +2548,13 @@ const calculateMonthlySalary = async (
           const volunteerOvertimeRate =
             Number(user.overtime_rate) > 0
               ? Number(user.overtime_rate)
-              : Number(salarySettings.overtime_rate);
+              : Number(salarySettings.overtime_rate || 0);
           overtimePay = Number(
             (overtimeHours * volunteerOvertimeRate).toFixed(2),
           );
           absentDeduction = Number(
             (absentDays * (stipendRate / workingDaysLimit)).toFixed(2),
           );
-          // vol_stipend_include_pf_esi was removed; use exclude_volunteers_pf_esi (inverted)
-          // per-user pf_applicable flag always wins when explicitly set
           const volunteerPfApplicable =
             user.pf_applicable === null || user.pf_applicable === undefined
               ? !salarySettings.exclude_volunteers_pf_esi
@@ -2550,20 +2562,20 @@ const calculateMonthlySalary = async (
           if (volunteerPfApplicable) {
             pfEmployee = Number(
               (
-                (stipendRate * Number(salarySettings.pf_employee_pct)) /
+                (stipendRate * Number(salarySettings.pf_employee_pct || 12)) /
                 100
               ).toFixed(2),
             );
             pfEmployer = Number(
               (
-                (stipendRate * Number(salarySettings.pf_employer_pct)) /
+                (stipendRate * Number(salarySettings.pf_employer_pct || 12)) /
                 100
               ).toFixed(2),
             );
           }
-          totalDeductions = absentDeduction + pfEmployee + tdsAmount;
-          netPay = grossSalary + overtimePay - totalDeductions;
-          costToCompany = grossSalary + overtimePay + pfEmployer;
+          totalDeductions = Number((absentDeduction + pfEmployee + tdsAmount).toFixed(2));
+          netPay = Math.max(0, Number((grossSalary + overtimePay - totalDeductions).toFixed(2)));
+          costToCompany = Number((grossSalary + overtimePay + pfEmployer).toFixed(2));
         }
 
         const salaryUpsertResult = await connection.query(
@@ -2597,7 +2609,7 @@ const calculateMonthlySalary = async (
             pfEmployer,
             esiEmployer,
             costToCompany,
-            (req as any).user?.id || 1,
+            userIdExecuting,
           ],
         );
 
@@ -2613,25 +2625,126 @@ const calculateMonthlySalary = async (
           net_pay: Number(salaryUpsertResult.rows[0]?.net_pay ?? 0),
         });
       } finally {
-        connection.release(); // ✅ Always release after each user
+        connection.release();
         connection = undefined;
       }
     }
 
+    return { processed: processedSalaries, skipped: skippedPaidCount };
+  } finally {
+    connection?.release();
+  }
+};
+
+// POST /salary/settings
+const saveSalarySettings = async (
+  req: Request,
+  res: Response,
+): Promise<void> => {
+  let connection: PoolClient | undefined;
+  let transactionStarted = false;
+  try {
+    const isAdmin = await isUserAdmin(pool, req);
+    if (!isAdmin) {
+      res.status(HttpStatusCodes.FORBIDDEN).json({ success: false, message: "Access denied. Only administrators can modify salary settings." });
+      return;
+    }
+
+    const salarySettingsData = req.body;
+
+    connection = await pool.connect();
+    await connection.query("BEGIN");
+    transactionStarted = true;
+
+    const orgId = getActiveOrganizationId(req);
+    const updateResult = await connection.query(
+      `SELECT * FROM public.fn_save_salary_settings($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28)`,
+      [
+        orgId,
+        salarySettingsData.basic_pct,
+        salarySettingsData.hra_pct,
+        salarySettingsData.transport_allowance,
+        salarySettingsData.medical_allowance,
+        salarySettingsData.special_allowance,
+        salarySettingsData.overtime_rate,
+        salarySettingsData.absent_deduction_basis,
+        salarySettingsData.half_day_deduction,
+        salarySettingsData.late_deduction_fixed,
+        salarySettingsData.late_allowed_days,
+        salarySettingsData.pf_employee_pct,
+        salarySettingsData.pf_employer_pct,
+        salarySettingsData.professional_tax,
+        toBooleanOrNull(salarySettingsData.apply_pf_on_basic),
+        toBooleanOrNull(salarySettingsData.exclude_volunteers_pf_esi),
+        toBooleanOrNull(salarySettingsData.auto_generate_slip),
+        toBooleanOrNull(salarySettingsData.email_slip),
+        salarySettingsData.daily_wage_rate,
+        salarySettingsData.daily_wage_ot_rate,
+        salarySettingsData.daily_wage_weekly_off,
+        toBooleanOrNull(salarySettingsData.daily_wage_apply_esi),
+        toBooleanOrNull(salarySettingsData.daily_wage_allow_override),
+        salarySettingsData.vol_stipend_rate,
+        salarySettingsData.vol_stipend_deduction_basis,
+        salarySettingsData.vol_stipend_deduction_fixed,
+        salarySettingsData.vol_stipend_pay_date,
+        toBooleanOrNull(salarySettingsData.vol_stipend_send_receipt),
+      ],
+    );
+
+    const savedSettings = updateResult.rows[0];
+    if (savedSettings?.id && orgId !== null) {
+      await connection.query(
+        "SELECT public.fn_assign_organization('volunteer_salary_settings', $1::bigint, $2::bigint)",
+        [savedSettings.id, orgId],
+      );
+    }
+
+    await connection.query("COMMIT");
+    res.status(HttpStatusCodes.CREATED).json({
+      success: true,
+      message: "Salary settings saved successfully",
+      data: savedSettings,
+    });
+  } catch (error: any) {
+    if (connection && transactionStarted) await connection.query("ROLLBACK");
+    logger.error({ error }, "Error saving salary settings");
+    res
+      .status(HttpStatusCodes.INTERNAL_SERVER_ERROR)
+      .json({ success: false, message: error.message });
+  } finally {
+    connection?.release();
+  }
+};
+
+// POST /salary/calculate
+const calculateMonthlySalary = async (
+  req: Request,
+  res: Response,
+): Promise<void> => {
+  try {
+    const currentUser = (req as any).user;
+    const isAdmin = await isUserAdmin(pool, req);
+    if (!isAdmin) {
+      res.status(HttpStatusCodes.FORBIDDEN).json({ success: false, message: "Access denied. Only administrators can calculate monthly salaries." });
+      return;
+    }
+
+    const { month } = req.body;
+    const orgId = getActiveOrganizationId(req);
+    const result = await internalCalculateMonthlyPayroll(month, orgId, currentUser?.id || 1);
+
     res.status(HttpStatusCodes.OK).json({
       success: true,
-      message: `Monthly payroll calculated successfully${skippedPaidCount > 0 ? `. ${skippedPaidCount} record(s) already paid and skipped.` : ''}`,
-      count: processedSalaries.length,
-      skipped: skippedPaidCount,
-      data: processedSalaries,
+      message: `Monthly payroll calculated successfully${result.skipped > 0 ? `. ${result.skipped} record(s) already paid and skipped.` : ''}`,
+      count: result.processed.length,
+      skipped: result.skipped,
+      data: result.processed,
     });
   } catch (error: any) {
     logger.error({ error }, "Error calculating monthly salary");
     res
       .status(HttpStatusCodes.INTERNAL_SERVER_ERROR)
       .json({ success: false, message: error.message });
-  } finally {
-    connection?.release();
   }
 };
 
@@ -2665,12 +2778,39 @@ const getMonthlyPayroll = async (
       normalizedStatus = status.toString().toLowerCase();
     }
 
-    const payrollResult = await connection.query(
-      "SELECT * FROM public.fn_get_monthly_payroll($1, $2, $3, $4)",
-      [month || null, normalizedType, normalizedStatus, search || null],
+    const orgId = getActiveOrganizationId(req);
+    const targetMonth = month ? String(month) : new Date().toISOString().slice(0, 7);
+
+    let payrollResult = await connection.query(
+      "SELECT * FROM public.fn_get_monthly_payroll($1, $2, $3, $4, $5)",
+      [targetMonth, normalizedType, normalizedStatus, search || null, orgId],
     );
 
-    const mappedPayrollRecords = payrollResult.rows.map(
+    // If no payroll records exist for this month yet, auto-calculate so users are immediately available across all tabs!
+    if (payrollResult.rows.length === 0 && !normalizedType && !normalizedStatus && (!search || String(search).trim() === "")) {
+      if (connection) {
+        connection.release();
+        connection = undefined;
+      }
+      const currentUser = (req as any).user;
+      await internalCalculateMonthlyPayroll(targetMonth, orgId, currentUser?.id || 1);
+
+      connection = await pool.connect();
+      payrollResult = await connection.query(
+        "SELECT * FROM public.fn_get_monthly_payroll($1, $2, $3, $4, $5)",
+        [targetMonth, normalizedType, normalizedStatus, search || null, orgId],
+      );
+    }
+
+    const currentUser = (req as any).user;
+    const isAdmin = await isUserAdmin(connection, req);
+
+    let rows = payrollResult.rows;
+    if (!isAdmin && currentUser?.id) {
+      rows = rows.filter((r: any) => Number(r.user_id) === Number(currentUser.id));
+    }
+
+    const mappedPayrollRecords = rows.map(
       (salaryRecord: any) => ({
         ...salaryRecord,
         overtime_hours: Number(salaryRecord.overtime_hours ?? 0),
@@ -2718,19 +2858,104 @@ const processSalaries = async (req: Request, res: Response): Promise<void> => {
   let connection: PoolClient | undefined;
   let transactionStarted = false;
   try {
+    const currentUser = (req as any).user;
+    const isAdmin = await isUserAdmin(pool, req);
+    if (!isAdmin) {
+      res.status(HttpStatusCodes.FORBIDDEN).json({ success: false, message: "Access denied. Only administrators can process salary disbursements." });
+      return;
+    }
+
     const { month, user_ids, payment_mode, payment_date } = req.body;
+    const currentMonth = new Date().toISOString().slice(0, 7);
+    if (month > currentMonth) {
+      res.status(HttpStatusCodes.BAD_REQUEST).json({
+        success: false,
+        message: "Cannot disburse salary for future months.",
+      });
+      return;
+    }
+
     const processedPaymentDate =
-      payment_date || new Date().toISOString().slice(0, 10);
+      payment_date || toLocalYYYYMMDD(new Date());
 
     connection = await pool.connect();
+    const orgId = getActiveOrganizationId(req);
+
+    // Verify selected records exist, check for zero pay, already paid, and bank/UPI details
+    const recordsCheckResult = await connection.query(
+      `SELECT vs.user_id, vs.net_pay, vs.status, u.name as user_name,
+              usa.bank_account_number, usa.ifsc_code, usa.upi_id
+       FROM public.volunteer_salaries vs
+       LEFT JOIN public.users u ON u.id = vs.user_id
+       LEFT JOIN public.user_salary_assignments usa ON usa.user_id = vs.user_id
+       WHERE vs.salary_month = $1 AND vs.user_id = ANY($2::BIGINT[])`,
+      [month, user_ids]
+    );
+
+    const checkRows = recordsCheckResult.rows;
+    if (checkRows.length === 0) {
+      res.status(HttpStatusCodes.BAD_REQUEST).json({
+        success: false,
+        message: "No salary records found for the selected members in this month.",
+      });
+      return;
+    }
+
+    // Check for zero or negative net pay
+    const zeroPayUsers = checkRows.filter((r: any) => Number(r.net_pay || 0) <= 0);
+    if (zeroPayUsers.length > 0) {
+      const names = zeroPayUsers.map((u: any) => u.user_name || `ID ${u.user_id}`).join(", ");
+      res.status(HttpStatusCodes.BAD_REQUEST).json({
+        success: false,
+        message: `Cannot disburse ₹0 net salary for: ${names}. Please deselect members with 0 payable salary.`,
+      });
+      return;
+    }
+
+    // Check for already paid users
+    const alreadyPaid = checkRows.filter((r: any) => r.status === "paid");
+    if (alreadyPaid.length > 0) {
+      const names = alreadyPaid.map((u: any) => u.user_name || `ID ${u.user_id}`).join(", ");
+      res.status(HttpStatusCodes.BAD_REQUEST).json({
+        success: false,
+        message: `Salary is already marked as Paid for: ${names}.`,
+      });
+      return;
+    }
+
+    // Validate electronic payment methods
+    const isBankMode = ["Bank Transfer", "NEFT", "RTGS"].includes(payment_mode);
+    if (isBankMode) {
+      const missingBank = checkRows.filter((r: any) => !r.bank_account_number || !r.ifsc_code);
+      if (missingBank.length > 0) {
+        const names = missingBank.map((u: any) => u.user_name || `ID ${u.user_id}`).join(", ");
+        res.status(HttpStatusCodes.BAD_REQUEST).json({
+          success: false,
+          message: `Missing Bank Account or IFSC details for: ${names}. Please configure their details in Salary Assignments or select Cash/Cheque.`,
+        });
+        return;
+      }
+    } else if (payment_mode === "UPI") {
+      const missingUpi = checkRows.filter((r: any) => !r.upi_id);
+      if (missingUpi.length > 0) {
+        const names = missingUpi.map((u: any) => u.user_name || `ID ${u.user_id}`).join(", ");
+        res.status(HttpStatusCodes.BAD_REQUEST).json({
+          success: false,
+          message: `Missing UPI ID for: ${names}. Please configure their UPI ID in Salary Assignments or select another payment mode.`,
+        });
+        return;
+      }
+    }
     
     // Check NGO funds balance before processing
-    const statsResult = await connection.query(`SELECT * FROM public.fn_get_ngo_funds_summary()`);
+    const statsResult = await connection.query(
+      `SELECT * FROM public.fn_get_ngo_funds_summary($1::bigint)`,
+      [orgId],
+    );
     const statsRow = statsResult.rows[0];
     const balance = Number(statsRow?.total_received_all_time || 0) - Number(statsRow?.total_spent_all_time || 0);
     
     // Calculate total net pay for selected users
-    // Use stored function instead of dynamic SQL with runtime placeholder building
     const netPayResult = await connection.query(
       `SELECT public.fn_get_pending_salary_total($1::VARCHAR, $2::BIGINT[]) AS total_net_pay`,
       [month, user_ids],
@@ -2749,15 +2974,23 @@ const processSalaries = async (req: Request, res: Response): Promise<void> => {
     transactionStarted = true;
 
     const processResult = await connection.query(
-      "SELECT * FROM public.fn_process_salaries($1, $2, $3, $4::DATE, $5)",
+      "SELECT * FROM public.fn_process_salaries($1, $2, $3, $4::DATE, $5, $6::BIGINT)",
       [
         month,
         user_ids,
         payment_mode,
         processedPaymentDate,
         (req as any).user?.id || 1,
+        orgId,
       ],
     );
+
+    if (orgId !== null) {
+      await connection.query(
+        "SELECT public.fn_assign_salary_distribution_org($1, $2, $3)",
+        [orgId, month, user_ids],
+      );
+    }
 
     await connection.query("COMMIT");
     res.status(HttpStatusCodes.OK).json({
@@ -2781,8 +3014,10 @@ const getNgoFundBalance = async (req: Request, res: Response): Promise<void> => 
   let connection: PoolClient | undefined;
   try {
     connection = await pool.connect();
+    const orgId = getActiveOrganizationId(req);
     const statsResult = await connection.query(
-      `SELECT * FROM public.fn_get_ngo_funds_summary()`,
+      `SELECT * FROM public.fn_get_ngo_funds_summary($1::bigint)`,
+      [orgId],
     );
     const statsRow = statsResult.rows[0];
     const totalReceivedAllTime = Number(statsRow?.total_received_all_time || 0);
@@ -2807,12 +3042,21 @@ const getSalaryHistory = async (req: Request, res: Response): Promise<void> => {
     connection = await pool.connect();
     const { search, limit = 50 } = req.query;
 
+    const currentUser = (req as any).user;
+    const isAdmin = await isUserAdmin(connection, req);
+
+    const orgId = getActiveOrganizationId(req);
     const historyResult = await connection.query(
-      "SELECT * FROM public.fn_get_salary_history($1, $2)",
-      [search || null, Number(limit)],
+      "SELECT * FROM public.fn_get_salary_history($1, $2, $3)",
+      [orgId, search || null, Number(limit)],
     );
 
-    const mappedHistoryRecords = historyResult.rows.map(
+    let rows = historyResult.rows;
+    if (!isAdmin && currentUser?.id) {
+      rows = rows.filter((r: any) => Number(r.user_id) === Number(currentUser.id));
+    }
+
+    const mappedHistoryRecords = rows.map(
       (salaryRecord: any) => ({
         ...salaryRecord,
         overtime_hours: Number(salaryRecord.overtime_hours ?? 0),
@@ -2838,8 +3082,6 @@ const getSalaryHistory = async (req: Request, res: Response): Promise<void> => {
 // ─── User Salary Components ──────────────────────────────────
 
 // GET /salary/assignable-users
-
-// GET /salary/assignable-users
 const getSalaryAssignableUsers = async (
   req: Request,
   res: Response,
@@ -2848,8 +3090,10 @@ const getSalaryAssignableUsers = async (
   try {
     connection = await pool.connect();
 
+    const orgId = getActiveOrganizationId(req);
     const result = await connection.query(
-      `SELECT * FROM public.get_salary_assignable_users()`,
+      `SELECT * FROM public.fn_get_salary_assignable_users($1)`,
+      [orgId],
     );
 
     res.status(HttpStatusCodes.OK).json({ success: true, data: result.rows });
@@ -2870,10 +3114,21 @@ const getAllUserSalaryAssignments = async (
   let connection: PoolClient | undefined;
   try {
     connection = await pool.connect();
+    const currentUser = (req as any).user;
+    const isAdmin = await isUserAdmin(connection, req);
+
+    const orgId = getActiveOrganizationId(req);
     const result = await connection.query(
-      "SELECT * FROM public.fn_get_all_user_salary_assignments()",
+      "SELECT * FROM public.fn_get_all_user_salary_assignments($1)",
+      [orgId],
     );
-    res.status(HttpStatusCodes.OK).json({ success: true, data: result.rows });
+
+    let rows = result.rows;
+    if (!isAdmin && currentUser?.id) {
+      rows = rows.filter((r: any) => Number(r.user_id) === Number(currentUser.id));
+    }
+
+    res.status(HttpStatusCodes.OK).json({ success: true, data: rows });
   } catch (error: any) {
     logger.error({ error }, "Error fetching user salary assignments");
     res
@@ -2892,6 +3147,12 @@ const upsertUserSalaryAssignment = async (
   let connection: PoolClient | undefined;
   let transactionStarted = false;
   try {
+    const isAdmin = await isUserAdmin(pool, req);
+    if (!isAdmin) {
+      res.status(HttpStatusCodes.FORBIDDEN).json({ success: false, message: "Access denied. Only administrators can manage salary assignments." });
+      return;
+    }
+
     const {
       id,
       user_id,
@@ -2936,7 +3197,7 @@ const upsertUserSalaryAssignment = async (
         medical_allowance || 0,
         special_allowance || 0,
         overtime_rate || null,
-        effective_from || new Date().toISOString().slice(0, 10),
+        effective_from || toLocalYYYYMMDD(new Date()),
         effective_to || null,
         toBooleanOrNull(pf_applicable),
         toBooleanOrNull(esi_applicable),
@@ -2954,6 +3215,15 @@ const upsertUserSalaryAssignment = async (
         created_by || (req as any).user?.id || 1,
       ],
     );
+
+    const savedAssignment = result.rows[0];
+    const orgId = getActiveOrganizationId(req);
+    if (savedAssignment?.id && orgId !== null) {
+      await connection.query(
+        "SELECT public.fn_assign_organization('user_salary_assignments', $1::bigint, $2::bigint)",
+        [savedAssignment.id, orgId],
+      );
+    }
 
     await connection.query("COMMIT");
     res.status(HttpStatusCodes.CREATED).json({
@@ -2980,6 +3250,12 @@ const deleteUserSalaryAssignment = async (
   let connection: PoolClient | undefined;
   let transactionStarted = false;
   try {
+    const isAdmin = await isUserAdmin(pool, req);
+    if (!isAdmin) {
+      res.status(HttpStatusCodes.FORBIDDEN).json({ success: false, message: "Access denied. Only administrators can delete salary assignments." });
+      return;
+    }
+
     const id = Number(req.params.id);
     const updatedBy = (req as any).user?.id || 1;
 
@@ -3035,7 +3311,7 @@ const getUserSalaryComponents = async (
     const userId = req.query.user_id ? Number(req.query.user_id) : null;
     const date = req.query.date
       ? String(req.query.date)
-      : new Date().toISOString().slice(0, 10);
+      : toLocalYYYYMMDD(new Date());
 
     if (!userId) {
       res
@@ -3071,8 +3347,10 @@ const getAllUserSalaryComponents = async (
   let connection: PoolClient | undefined;
   try {
     connection = await pool.connect();
+    const orgId = getActiveOrganizationId(req);
     const result = await connection.query(
-      "SELECT * FROM public.fn_get_all_user_salary_components()",
+      "SELECT * FROM public.fn_get_all_user_salary_components($1)",
+      [orgId],
     );
     res.status(HttpStatusCodes.OK).json({ success: true, data: result.rows });
   } catch (error: any) {
@@ -3124,12 +3402,21 @@ const upsertUserSalaryComponents = async (
         transport_allowance || 0,
         medical_allowance || 0,
         special_allowance || 0,
-        effective_from || new Date().toISOString().slice(0, 10),
+        effective_from || toLocalYYYYMMDD(new Date()),
         effective_to || null,
         remarks || null,
         created_by || 1,
       ],
     );
+
+    const savedComp = result.rows[0];
+    const orgId = getActiveOrganizationId(req);
+    if (savedComp?.id && orgId !== null) {
+      await connection.query(
+        "SELECT public.fn_assign_organization('user_salary_components', $1::bigint, $2::bigint)",
+        [savedComp.id, orgId],
+      );
+    }
 
     await connection.query("COMMIT");
     res.status(HttpStatusCodes.CREATED).json({

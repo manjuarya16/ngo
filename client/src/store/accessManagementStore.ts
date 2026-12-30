@@ -15,16 +15,17 @@ export const useAccessManagementStore = create<AccessManagementStore>(
   (set) => ({
     access: [],
     userAccess: [],
+    userAccessLoaded: false,
     loading: false,
     saving: false,
     error: null,
 
-    fetchRoleAccess: async (roleId: number) => {
-      if (_accessCache[roleId]) {
+    fetchRoleAccess: async (roleId: number, force = false) => {
+      if (!force && _accessCache[roleId]) {
         set({ access: _accessCache[roleId], loading: false });
         return;
       }
-      if (_accessFlight[roleId]) return _accessFlight[roleId];
+      if (!force && _accessFlight[roleId]) return _accessFlight[roleId];
       set({ loading: true });
       _accessFlight[roleId] = (async () => {
         try {
@@ -48,7 +49,7 @@ export const useAccessManagementStore = create<AccessManagementStore>(
 
     fetchUserAccess: async (roleId: number) => {
       if (_accessCache[roleId]) {
-        set({ userAccess: _accessCache[roleId] });
+        set({ userAccess: _accessCache[roleId], userAccessLoaded: true });
         return;
       }
       try {
@@ -56,10 +57,12 @@ export const useAccessManagementStore = create<AccessManagementStore>(
         if (response.data?.success) {
           const data = response.data.data || [];
           _accessCache[roleId] = data;
-          set({ userAccess: data });
+          set({ userAccess: data, userAccessLoaded: true });
+        } else {
+          set({ userAccess: [], userAccessLoaded: true });
         }
       } catch {
-        set({ userAccess: [] });
+        set({ userAccess: [], userAccessLoaded: true });
       }
     },
 
@@ -73,7 +76,15 @@ export const useAccessManagementStore = create<AccessManagementStore>(
         if (response.data?.success) {
           const data = response.data.data || access;
           _accessCache[roleId] = data;
-          set({ access: data, error: null });
+          set((state) => ({
+            access: data,
+            userAccess:
+              state.userAccess.length > 0 &&
+              Number(state.userAccess[0]?.role_id) === Number(roleId)
+                ? data
+                : state.userAccess,
+            error: null,
+          }));
           handleSuccessResponse("Access", "updated", null);
         } else {
           throw new Error(response.data?.message || "Failed to update access");

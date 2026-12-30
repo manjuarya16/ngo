@@ -55,19 +55,20 @@ export const PaginationControls = ({
         Showing {displayedRows} rows on this page (of {totalItems} total)
       </div>
 
-      <div className="flex gap-2">
+      <div className="flex items-center gap-1.5">
         <button
           onClick={() => onPageChange(Math.max(1, currentPage - 1))}
           disabled={currentPage === 1}
-          className="btn btn-sm"
+          className="btn btn-sm btn-outline-secondary"
         >
-          Previous
+          <i className="mgc_arrow_left_line text-xs" />
+          <span>Previous</span>
         </button>
         {getPageNumbers(currentPage, totalPages).map((page, idx) =>
           page === "..." ? (
             <span
               key={`dots-${idx}`}
-              className="px-2 py-1 text-gray-500 self-center"
+              className="px-2 py-1 text-xs text-gray-400 self-center select-none"
             >
               ...
             </span>
@@ -75,7 +76,11 @@ export const PaginationControls = ({
             <button
               key={page}
               onClick={() => onPageChange(page as number)}
-              className={`btn btn-sm ${currentPage === page ? "bg-blue-600 text-white" : "bg-gray-200 dark:bg-gray-700"}`}
+              className={`btn btn-sm ${
+                currentPage === page
+                  ? "btn-primary"
+                  : "btn-light"
+              } min-w-[32px]`}
             >
               {page}
             </button>
@@ -84,9 +89,10 @@ export const PaginationControls = ({
         <button
           onClick={() => onPageChange(Math.min(totalPages, currentPage + 1))}
           disabled={currentPage === totalPages}
-          className="btn btn-sm"
+          className="btn btn-sm btn-outline-secondary"
         >
-          Next
+          <span>Next</span>
+          <i className="mgc_arrow_right_line text-xs" />
         </button>
       </div>
     </div>

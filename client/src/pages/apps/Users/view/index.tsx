@@ -14,8 +14,8 @@ interface LocationOption {
   name: string;
 }
 
-const Profile = () => {
-  const { id } = useParams();
+const Profile = ({ isSuperAdminMode }: { isSuperAdminMode?: boolean }) => {
+  const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const { user, setUser } = useAuthStore();
   const { roles, fetchRoles } = useRoleStore();
@@ -42,8 +42,6 @@ const Profile = () => {
   }, [fetchRoles]);
 
   useEffect(() => {
-    // The user list intentionally contains a compact record without every
-    // address field, so the profile must always request the full user detail.
     if (targetId) fetchUserById(targetId, true);
   }, [targetId, fetchUserById]);
 
@@ -203,7 +201,7 @@ const Profile = () => {
         />
         {!isOwnProfile && (
           <button
-            onClick={() => navigate("/management/users")}
+            onClick={() => navigate(isSuperAdminMode ? "/admin/users" : "/management/users")}
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-gray-300 dark:border-slate-600 text-sm font-medium hover:bg-gray-50 dark:hover:bg-slate-700 transition-colors"
           >
             <i className="mgc_arrow_left_line text-base" />

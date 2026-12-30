@@ -48,10 +48,16 @@ const StockEntry = () => {
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [vendorNames, setVendorNames] = useState<string[]>([]);
 
+const DEFAULT_STOCK_ENTRY_TYPES = [
+  { id: 1, donation_name: "Consumable", type_name: "Consumable" },
+  { id: 2, donation_name: "Non-Consumable", type_name: "Non-Consumable" },
+  { id: 3, donation_name: "Finance", type_name: "Finance" },
+];
+
   // Item type state (Consumable/Non-Consumable) — fetched from donation master
   const [itemTypes, setItemTypes] = useState<
-    { id: number; donation_name: string }[]
-  >([]);
+    { id: number; donation_name: string; type_name?: string }[]
+  >(DEFAULT_STOCK_ENTRY_TYPES);
   const [selectedItemType, setSelectedItemType] = useState<number | null>(null);
 
   // Asset categories for non-consumable items
@@ -199,12 +205,16 @@ const StockEntry = () => {
     API.get(`/donationmaster/values/${IN_KIND_ID}`)
       .then((res) => {
         const fetchedTypes = res.data.data || [];
-        setItemTypes([
-          ...fetchedTypes,
-          { id: 3, donation_name: "Finance", type_name: "Finance" },
-        ]);
+        if (fetchedTypes.length > 0) {
+          setItemTypes([
+            ...fetchedTypes,
+            { id: 3, donation_name: "Finance", type_name: "Finance" },
+          ]);
+        } else {
+          setItemTypes(DEFAULT_STOCK_ENTRY_TYPES);
+        }
       })
-      .catch(() => setItemTypes([]));
+      .catch(() => setItemTypes(DEFAULT_STOCK_ENTRY_TYPES));
     // Fetch asset categories for non-consumable items
     API.get("/asset/categories")
       .then((res) => {
@@ -221,6 +231,35 @@ const StockEntry = () => {
     (i) => i.status !== "Inactive" && i.status !== "I",
   );
 
+  const isItemNonConsumable = (item: any) => {
+    if (item.asset_item_id) return true;
+    if (String(item.consumable_type) === "2") return true;
+    if (item.item_type === "Non-Consumable") return true;
+    const cat = (item.category || "").toLowerCase();
+    const isAssetCat = assetCategories.some(
+      (ac) => ac.name.toLowerCase() === cat,
+    );
+    if (isAssetCat) return true;
+    return false;
+  };
+
+  const isItemFinance = (item: any) => {
+    if (String(item.consumable_type) === "3") return true;
+    const cat = (item.category || "").toLowerCase();
+    if (cat.includes("monetory") || cat.includes("financial")) return true;
+    if (item.benefit_item_id) {
+      const masterItem = masters.find(
+        (m) => String(m.id) === String(item.benefit_item_id),
+      );
+      if (masterItem && String(masterItem.consumable_type) === "3") return true;
+    }
+    return false;
+  };
+
+  const isItemConsumable = (item: any) => {
+    return !isItemNonConsumable(item) && !isItemFinance(item);
+  };
+
   const filteredByType = selectedItemType
     ? (() => {
       const typeEntry = itemTypes.find((t) => t.id === selectedItemType);
@@ -228,13 +267,12 @@ const StockEntry = () => {
       const isNonConsumableType =
         typeName.includes("non-consumable") ||
         typeName.includes("non consumable");
+      const isFinanceType = typeName.includes("finance");
 
       return activeItems.filter((item) => {
-        const isConsumableItem = isConsumableStockItem(
-          item,
-          assetCategories as any[],
-        );
-        return isNonConsumableType ? !isConsumableItem : isConsumableItem;
+        if (isNonConsumableType) return isItemNonConsumable(item);
+        if (isFinanceType) return isItemFinance(item);
+        return isItemConsumable(item);
       });
     })()
     : activeItems;
@@ -268,28 +306,9 @@ const StockEntry = () => {
     return activeItems
       .filter((item) => item.category !== "Benefit Categories")
       .filter((item) => {
-        // A stock item is a consumable/finance if it has a benefit_item_id
-        const isConsumable = !!item.benefit_item_id;
-
-        if (isNonConsumableType) {
-          return !isConsumable; // Only non-consumable
-        }
-
-        if (isConsumable) {
-          // If it's a Consumable stock item, check if it's Finance or normal Consumable
-          // A Consumable stock item has benefit_item_id which points to a masterSubType
-          const masterItem = masters.find(
-            (m) => String(m.id) === String(item.benefit_item_id)
-          );
-          const isItemFinance = masterItem
-            ? String(masterItem.consumable_type) === "3"
-            : false;
-
-          if (isFinanceType) return isItemFinance;
-          return !isItemFinance; // Normal consumable
-        }
-
-        return false;
+        if (isNonConsumableType) return isItemNonConsumable(item);
+        if (isFinanceType) return isItemFinance(item);
+        return isItemConsumable(item);
       })
       .map((item) => ({
         id: item.id,
@@ -575,7 +594,7 @@ const StockEntry = () => {
         }
 
         handleSuccessResponse("Stock Item", "created", null);
-        navigate("/apps/stock-management");
+        navigate("/apps/stock-management", { state: { tab: "items" } });
         return;
       }
 
@@ -618,7 +637,7 @@ const StockEntry = () => {
           invoice_file: stockForm.invoice_file || null,
         });
         handleSuccessResponse("Stock Entry", "created", null);
-        navigate("/apps/stock-management");
+        navigate("/apps/stock-management", { state: { tab: "in" } });
         return;
       }
 
@@ -647,7 +666,7 @@ const StockEntry = () => {
       const success = await addStockInBatch(batchPayload);
       if (success) {
         handleSuccessResponse("Stock Entry", "created", null);
-        navigate("/apps/stock-management");
+        navigate("/apps/stock-management", { state: { tab: "in" } });
       }
     } catch (err: any) {
       handleErrorResponse("Stock Entry", "save", err);
@@ -718,7 +737,7 @@ const StockEntry = () => {
                       <option value="">All Types</option>
                       {itemTypes.map((t) => (
                         <option key={t.id} value={t.id}>
-                          {t.donation_name}
+                          {t.donation_name || t.type_name}
                         </option>
                       ))}
                     </select>
@@ -859,7 +878,7 @@ const StockEntry = () => {
                       <option value="">— Select Type —</option>
                       {itemTypes.map((t) => (
                         <option key={t.id} value={t.id}>
-                          {t.donation_name}
+                          {t.donation_name || t.type_name}
                         </option>
                       ))}
                     </select>

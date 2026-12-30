@@ -107,7 +107,11 @@ const contactKycSchema = z.object({
   ),
   address: addressSchema("Address"),
   city: lettersOnly("City"),
-  state: lettersOnly("State"),
+  state: z
+    .string()
+    .min(1, "State is required")
+    .max(100, "State must not exceed 100 characters")
+    .refine((v) => v.trim().length > 0, "State cannot be only spaces"),
   country: lettersOnly("Country"),
   pincode: pincodeSchema,
   pan_number: panSchema,
@@ -330,7 +334,11 @@ export const tabSchemas = {
       ),
       address: addressSchema("Address"),
       city: lettersOnly("City"),
-      state: lettersOnly("State"),
+      state: z
+        .string()
+        .min(1, "State is required")
+        .max(100, "State must not exceed 100 characters")
+        .refine((v) => v.trim().length > 0, "State cannot be only spaces"),
       country: lettersOnly("Country"),
       pincode: pincodeSchema,
       pan_number: panSchema,

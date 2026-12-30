@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import useBranchStore from "@/store/branchStore";
 import { useAuthorization } from "@/hooks/useAuthorization";
-import { PageBreadcrumb } from "@/components";
+import { PageBreadcrumb, PaginationControls } from "@/components";
 import {
   handleErrorResponse,
   handleSuccessResponse,
@@ -22,103 +22,34 @@ const paginateRows = <T,>(rows: T[], page: number) => {
   };
 };
 
-const PaginationControls = ({
-  currentPage,
-  totalPages,
-  startIndex,
-  totalItems,
-  onPageChange,
-}: {
-  currentPage: number;
-  totalPages: number;
-  startIndex: number;
-  totalItems: number;
-  onPageChange: (p: number) => void;
-}) => {
-  if (totalPages <= 1) return null;
-  const getPageNumbers = (current: number, total: number) => {
-    const delta = 1,
-      range = [],
-      rangeWithDots: (number | string)[] = [];
-    let l: number | undefined;
-    for (let i = 1; i <= total; i++) {
-      if (
-        i === 1 ||
-        i === total ||
-        (i >= current - delta && i <= current + delta)
-      )
-        range.push(i);
-    }
-    for (const i of range) {
-      if (l) {
-        if (i - l === 2) rangeWithDots.push(l + 1);
-        else if (i - l > 2) rangeWithDots.push("...");
-      }
-      rangeWithDots.push(i);
-      l = i;
-    }
-    return rangeWithDots;
-  };
-  return (
-    <div className="flex justify-between items-center p-4">
-      <div className="text-sm text-gray-600 dark:text-gray-400">
-        Showing {startIndex + 1} to{" "}
-        {Math.min(startIndex + ITEMS_PER_PAGE, totalItems)} of {totalItems}{" "}
-        entries
-      </div>
-      <div className="flex gap-2">
-        <button
-          onClick={() => onPageChange(Math.max(1, currentPage - 1))}
-          disabled={currentPage === 1}
-          className="btn btn-sm"
-        >
-          Previous
-        </button>
-        {getPageNumbers(currentPage, totalPages).map((page, idx) =>
-          page === "..." ? (
-            <span
-              key={`dots-${idx}`}
-              className="px-2 py-1 text-gray-500 self-center"
-            >
-              ...
-            </span>
-          ) : (
-            <button
-              key={page}
-              onClick={() => onPageChange(page as number)}
-              className={`btn btn-sm ${currentPage === page ? "bg-blue-600 text-white" : "bg-gray-200 dark:bg-gray-700"}`}
-            >
-              {page}
-            </button>
-          ),
-        )}
-        <button
-          onClick={() => onPageChange(Math.min(totalPages, currentPage + 1))}
-          disabled={currentPage === totalPages}
-          className="btn btn-sm"
-        >
-          Next
-        </button>
-      </div>
-    </div>
-  );
-};
-
 export const BranchManagement: React.FC = () => {
   const navigate = useNavigate();
   const { user: currentUser } = useAuthorization();
   const { branches, loading, deleteBranch, getBranches, updateBranch } =
     useBranchStore();
   const [currentPage, setCurrentPage] = useState(1);
+  const [searchQuery, setSearchQuery] = useState("");
   const { can_add, can_update, can_delete } = useModuleAccess("branch");
 
   const activeBranches = useMemo(
     () =>
       [...branches]
         .filter((branch) => branch.status !== false)
-        .sort((a, b) => b.id - a.id),
+        .sort((a, b) => Number(b.id) - Number(a.id)),
     [branches],
   );
+
+  const filteredBranches = useMemo(() => {
+    if (!searchQuery.trim()) return activeBranches;
+    const q = searchQuery.toLowerCase().trim();
+    return activeBranches.filter(
+      (b) =>
+        (b.name && b.name.toLowerCase().includes(q)) ||
+        (b.code && b.code.toLowerCase().includes(q)) ||
+        (b.city && b.city.toLowerCase().includes(q)) ||
+        (b.location && b.location.toLowerCase().includes(q)),
+    );
+  }, [activeBranches, searchQuery]);
 
   const stats = useMemo(
     () => ({
@@ -166,7 +97,7 @@ export const BranchManagement: React.FC = () => {
     }
   };
 
-  const pagination = paginateRows(activeBranches, currentPage);
+  const pagination = paginateRows(filteredBranches, currentPage);
   const pageBranches = pagination.rows;
 
   return (
@@ -174,11 +105,12 @@ export const BranchManagement: React.FC = () => {
       <PageBreadcrumb
         name="Branch Management"
         title="Branch Management"
-        breadCrumbItems={["Konrix", "Branches"]}
+        breadCrumbItems={["Management", "Branches"]}
       />
 
+      {/* Top Cards */}
       <div className="grid lg:grid-cols-3 md:grid-cols-2 grid-cols-1 gap-6 mb-6">
-        <div className="card border-b-4 border-green-500 dark:border-green-400">
+        <div className="card border-b-4 border-emerald-500 dark:border-emerald-400">
           <div className="p-5">
             <div className="flex justify-between items-center">
               <div>
@@ -189,12 +121,13 @@ export const BranchManagement: React.FC = () => {
                   {stats.total}
                 </h3>
               </div>
-              <div className="w-14 h-14 rounded-2xl inline-flex items-center justify-center bg-green-100 dark:bg-green-900/50">
-                <i className="mgc_check_circle_line text-3xl text-green-600 dark:text-green-400"></i>
+              <div className="w-14 h-14 rounded-2xl inline-flex items-center justify-center bg-emerald-100 dark:bg-emerald-900/50">
+                <i className="mgc_check_circle_line text-3xl text-emerald-600 dark:text-emerald-400" />
               </div>
             </div>
           </div>
         </div>
+
         <div className="card border-b-4 border-blue-500 dark:border-blue-400">
           <div className="p-5">
             <div className="flex justify-between items-center">
@@ -207,7 +140,7 @@ export const BranchManagement: React.FC = () => {
                 </h3>
               </div>
               <div className="w-14 h-14 rounded-2xl inline-flex items-center justify-center bg-blue-100 dark:bg-blue-900/50">
-                <i className="mgc_building_2_line text-3xl text-blue-600 dark:text-blue-400"></i>
+                <i className="mgc_building_2_line text-3xl text-blue-600 dark:text-blue-400" />
               </div>
             </div>
           </div>
@@ -215,133 +148,165 @@ export const BranchManagement: React.FC = () => {
       </div>
 
       <div className="card">
-        <div className="flex flex-wrap justify-between items-center gap-2 p-6">
-          {can_add && (
-            <button
-              onClick={() => navigate("/management/branches/create")}
-              className="btn bg-primary/20 text-sm font-medium text-primary hover:text-white hover:bg-primary"
-            >
-              <i className="mgc_add_circle_line me-3"></i> Add Branches
-            </button>
-          )}
+        {/* Toolbar */}
+        <div className="p-5 border-b border-gray-200 dark:border-gray-700">
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div>
+              {can_add && (
+                <button
+                  onClick={() => navigate("/management/branches/create")}
+                  className="btn btn-primary"
+                >
+                  <i className="mgc_add_line text-base" />
+                  <span>Add Branch</span>
+                </button>
+              )}
+            </div>
+
+            <div className="relative min-w-[200px] max-w-xs">
+              <i className="mgc_search_line absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 text-sm pointer-events-none" />
+              <input
+                type="text"
+                placeholder="Search branches..."
+                value={searchQuery}
+                onChange={(e) => {
+                  setSearchQuery(e.target.value);
+                  setCurrentPage(1);
+                }}
+                className="form-input pl-9 pr-8 text-xs h-9 w-full rounded-lg"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearchQuery("");
+                    setCurrentPage(1);
+                  }}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 text-xs"
+                >
+                  <i className="mgc_close_line" />
+                </button>
+              )}
+            </div>
+          </div>
         </div>
+
+        {/* Table */}
         <div className="relative overflow-x-auto">
-          <table className="w-full divide-y divide-gray-300 dark:divide-gray-700">
-            <thead className="bg-slate-300 bg-opacity-20 border-t dark:bg-slate-800 divide-gray-300 dark:border-gray-700">
+          <table className="w-full text-left">
+            <thead className="bg-gray-50/75 dark:bg-gray-900/50 border-b border-gray-200/80 dark:border-gray-700">
               <tr>
-                <th
-                  scope="col"
-                  className="py-3.5 ps-4 pe-3 text-left text-sm font-semibold text-gray-900 dark:text-gray-200"
-                >
-                  ID
+                <th className="py-3.5 ps-6 pe-3 text-xs font-semibold uppercase tracking-wider text-gray-500 dark:text-gray-400 w-12">
+                  #
                 </th>
-                <th
-                  scope="col"
-                  className="px-3 py-3.5 text-left text-sm font-semibold text-gray-900 dark:text-gray-200"
-                >
+                <th className="px-4 py-3.5 text-xs font-semibold uppercase tracking-wider text-gray-500 dark:text-gray-400">
                   Branch Name
                 </th>
-                <th
-                  scope="col"
-                  className="px-3 py-3.5 text-left text-sm font-semibold text-gray-900 dark:text-gray-200"
-                >
+                <th className="px-4 py-3.5 text-xs font-semibold uppercase tracking-wider text-gray-500 dark:text-gray-400">
                   Code
                 </th>
-                <th
-                  scope="col"
-                  className="px-3 py-3.5 text-left text-sm font-semibold text-gray-900 dark:text-gray-200"
-                >
+                <th className="px-4 py-3.5 text-xs font-semibold uppercase tracking-wider text-gray-500 dark:text-gray-400">
                   Location
                 </th>
-                <th
-                  scope="col"
-                  className="px-3 py-3.5 text-center text-sm font-semibold text-gray-900 dark:text-gray-200"
-                >
+                <th className="px-4 py-3.5 text-center text-xs font-semibold uppercase tracking-wider text-gray-500 dark:text-gray-400">
                   Main Branch
                 </th>
-                <th
-                  scope="col"
-                  className="px-3 py-3.5 text-center text-sm font-semibold text-gray-900 dark:text-gray-200"
-                >
-                  Action
+                <th className="px-6 py-3.5 text-right text-xs font-semibold uppercase tracking-wider text-gray-500 dark:text-gray-400">
+                  Actions
                 </th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-gray-200 dark:divide-gray-700">
+            <tbody className="divide-y divide-gray-100 dark:divide-gray-700/60 text-sm">
               {loading ? (
                 <tr>
-                  <td colSpan={6} className="py-2 text-center">
-                    <div className="flex flex-col items-center justify-center py-10 gap-3">
-                      <i className="mgc_loading_3_line text-4xl text-primary animate-spin" />
-                      <p className="text-sm text-gray-400">Loading...</p>
+                  <td colSpan={6} className="py-16 text-center">
+                    <div className="flex flex-col items-center gap-2 text-gray-400">
+                      <div className="animate-spin rounded-full h-7 w-7 border-2 border-primary border-t-transparent" />
+                      <span className="text-xs font-medium">Loading branches...</span>
                     </div>
                   </td>
                 </tr>
-              ) : activeBranches.length === 0 ? (
+              ) : filteredBranches.length === 0 ? (
                 <tr>
-                  <td
-                    colSpan={6}
-                    className="py-4 ps-4 pe-3 text-center text-gray-500"
-                  >
-                    No branches found
+                  <td colSpan={6} className="py-16 text-center">
+                    <div className="flex flex-col items-center gap-2 text-gray-400">
+                      <i className="mgc_building_2_line text-3xl" />
+                      <p className="text-sm font-medium text-gray-500 dark:text-gray-400">
+                        {searchQuery
+                          ? `No branches found matching "${searchQuery}"`
+                          : "No branches found"}
+                      </p>
+                    </div>
                   </td>
                 </tr>
               ) : (
                 pageBranches.map((branch, index) => (
-                  <tr key={branch.id}>
-                    <td className="whitespace-nowrap py-4 ps-4 pe-3 text-sm font-medium text-gray-900 dark:text-gray-200">
-                      <b>{pagination.startIndex + index + 1}</b>
+                  <tr
+                    key={branch.id}
+                    className="hover:bg-gray-50/60 dark:hover:bg-gray-700/30 transition-colors"
+                  >
+                    <td className="py-3.5 ps-6 pe-3 font-medium text-xs text-gray-400">
+                      {pagination.startIndex + index + 1}
                     </td>
-                    <td className="whitespace-nowrap px-3 py-4 text-sm font-medium text-gray-900 dark:text-gray-200">
+                    <td className="px-4 py-3.5 font-medium text-gray-900 dark:text-gray-100">
                       {branch.name}
                     </td>
-                    <td className="whitespace-nowrap px-3 py-4 text-sm text-gray-500 dark:text-gray-400">{`BRN-${String(branch.id).padStart(3, "0")}`}</td>
-                    <td className="whitespace-nowrap px-3 py-4 text-sm text-gray-500 dark:text-gray-400">
+                    <td className="px-4 py-3.5">
+                      <span className="font-mono text-xs font-medium px-2 py-0.5 rounded bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-300">
+                        {branch.code || `BRN-${String(branch.id).padStart(3, "0")}`}
+                      </span>
+                    </td>
+                    <td className="px-4 py-3.5 text-xs text-gray-500 dark:text-gray-400">
                       {branch.location || branch.city || "-"}
                     </td>
-                    <td className="whitespace-nowrap px-3 py-4 text-center text-sm">
+                    <td className="px-4 py-3.5 text-center">
                       {branch.is_main ? (
-                        <span className="px-2 py-1 rounded text-xs font-medium bg-blue-100 text-blue-700 dark:bg-blue-900 dark:text-blue-300">
-                          <i className="mgc_check_circle_line me-1"></i>Main
+                        <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-emerald-100 text-emerald-800 dark:bg-emerald-900/30 dark:text-emerald-300">
+                          <i className="mgc_check_circle_line me-1" />
+                          Main
                         </span>
                       ) : (
                         <button
+                          type="button"
                           onClick={() => handleSetMain(branch)}
-                          className="px-2 py-1 rounded text-xs font-medium bg-gray-100 text-gray-500 dark:bg-gray-700 dark:text-gray-400 hover:bg-blue-100 hover:text-blue-700 dark:hover:bg-blue-900 dark:hover:text-blue-300 transition-colors"
+                          className="px-2 py-0.5 rounded text-xs font-medium text-gray-500 dark:text-gray-400 hover:text-primary hover:bg-gray-100 dark:hover:bg-gray-700 transition"
                         >
                           Set as Main
                         </button>
                       )}
                     </td>
-                    <td className="whitespace-nowrap py-4 px-3 text-center text-sm font-medium">
-                      <div className="flex items-center justify-center gap-1">
+                    <td className="px-6 py-3.5 text-right">
+                      <div className="flex items-center justify-end gap-1">
                         <button
+                          type="button"
                           onClick={() =>
                             navigate(`/management/branches/view/${branch.id}`)
                           }
                           title="View"
-                          className="p-1.5 rounded-lg text-blue-500 hover:bg-blue-50 dark:hover:bg-blue-900/30 transition-colors"
+                          className="p-1.5 rounded-lg text-gray-400 hover:text-primary hover:bg-gray-100 dark:hover:bg-gray-700 transition"
                         >
-                          <i className="mgc_eye_2_line text-base"></i>
+                          <i className="mgc_eye_2_line text-base" />
                         </button>
                         {can_update && (
                           <button
+                            type="button"
                             onClick={() =>
                               navigate(`/management/branches/edit/${branch.id}`)
                             }
                             title="Edit"
-                            className="p-1.5 rounded-lg text-amber-500 hover:bg-amber-50 dark:hover:bg-amber-900/30 transition-colors"
+                            className="p-1.5 rounded-lg text-gray-400 hover:text-amber-600 hover:bg-gray-100 dark:hover:bg-gray-700 transition"
                           >
-                            <i className="mgc_edit_line text-base"></i>
+                            <i className="mgc_edit_line text-base" />
                           </button>
                         )}
-                        {can_delete && (
+                        {can_delete && !branch.is_main && (
                           <button
+                            type="button"
                             onClick={() => handleDelete(branch.id)}
                             title="Delete"
-                            className="p-1.5 rounded-lg text-red-500 hover:bg-red-50 dark:hover:bg-red-900/30 transition-colors"
+                            className="p-1.5 rounded-lg text-gray-400 hover:text-red-600 hover:bg-gray-100 dark:hover:bg-gray-700 transition"
                           >
-                            <i className="mgc_delete_line text-base"></i>
+                            <i className="mgc_delete_line text-base" />
                           </button>
                         )}
                       </div>
@@ -353,11 +318,13 @@ export const BranchManagement: React.FC = () => {
           </table>
         </div>
 
+        {/* Footer Pagination */}
         <PaginationControls
           currentPage={currentPage}
           totalPages={pagination.totalPages}
           startIndex={pagination.startIndex}
-          totalItems={activeBranches.length}
+          totalItems={filteredBranches.length}
+          itemsPerPage={ITEMS_PER_PAGE}
           onPageChange={setCurrentPage}
         />
       </div>

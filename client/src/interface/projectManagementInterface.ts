@@ -96,6 +96,7 @@ export interface ProjectExpense {
   expense_category?: string;
   expense_date?: string;
   amount?: number | string;
+  fund_source?: "Project Reserved Fund" | "General Fund" | string;
   paid_to?: string;
   payment_mode?: string;
   invoice_no?: string;
@@ -278,6 +279,33 @@ export interface ProjectFundsData {
   donations: ProjectFundDonation[];
 }
 
+export interface ProjectFundTransaction {
+  id: number | string;
+  txn_date?: string;
+  party_name?: string;
+  reference_no?: string;
+  description?: string;
+  txn_type?: "IN" | "OUT" | string;
+  fund_source?: string;
+  payment_mode?: string;
+  amount_in?: number | string;
+  amount_out?: number | string;
+  amount?: number | string;
+  running_balance?: number | string;
+  status?: string;
+  created_at?: string;
+  project_id?: string;
+  organization_id?: number | string;
+  // Backward compatibility fields
+  donation_id?: number | string;
+  donor_name?: string;
+  donation_no?: string;
+  donation_date?: string;
+  utilized?: number | string;
+  balance?: number | string;
+  payment_status?: string;
+}
+
 export interface ProjectInventoryProjectOption {
   project_id: string;
   project_code?: string;
@@ -309,7 +337,8 @@ export interface ProjectInventoryData {
   stockIn: ProjectInventoryTransaction[];
   stockOut: ProjectInventoryTransaction[];
   ledger?: ProjectInventoryTransaction[];
-  funds: ProjectFundDonation[];
+  funds: ProjectFundTransaction[];
+  fundDonations?: ProjectFundDonation[];
   fundSummary: {
     total_received?: number | string;
     total_spent?: number | string;
@@ -617,9 +646,9 @@ export interface IssuedItem {
   item_kind?: string;
   item_id: number | string;
   item_name: string;
-  qty: number;
+  qty: number | string;
   unit?: string;
-  unit_cost: number;
+  unit_cost: number | string;
   issue_date: string;
   issued_by?: string;
   purpose?: string;

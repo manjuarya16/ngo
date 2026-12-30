@@ -82,44 +82,54 @@ const ProjectsCreate = () => {
         ]}
       />
 
-      <div className="mt-6">
-        <div className="card p-6">
-          <div className="flex justify-between items-center mb-6">
-            <p className="card-title">
-              {projectIdParam ? "Edit Project" : "Create Project"}
-            </p>
-            <div className="inline-flex items-center justify-center rounded-lg bg-slate-100 dark:bg-slate-700 w-9 h-9">
-              <i className="mgc_projector_line" />
+      <div className="space-y-6 mt-6 pb-10">
+        <div className="bg-white dark:bg-gray-800 rounded-xl border border-gray-200/80 dark:border-gray-700 shadow-sm overflow-hidden">
+          {/* Header Bar */}
+          <div className="p-6 border-b border-gray-100 dark:border-gray-700 flex justify-between items-center bg-gray-50/30 dark:bg-gray-900/20">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-xl bg-primary/10 flex items-center justify-center text-primary">
+                <i className="mgc_projector_line text-xl" />
+              </div>
+              <div>
+                <h5 className="text-base font-bold text-gray-800 dark:text-gray-100">
+                  {projectIdParam ? "Edit Project Workspace" : "Create New Project"}
+                </h5>
+                <p className="text-xs text-gray-500 dark:text-gray-400">
+                  Configure project scope, budget, milestones, teams, and deliverables
+                </p>
+              </div>
             </div>
           </div>
 
-          <div className="flex flex-wrap border-b overflow-x-auto">
-            {CREATE_TABS.map((tab) => (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => {
-                  setCurrentTab(tab.id);
-                  clearTabErrors();
-                }}
-                className={`flex items-center gap-2 px-4 py-3 font-medium transition relative whitespace-nowrap ${
-                  currentTab === tab.id
-                    ? "text-primary border-b-2 border-primary"
-                    : "text-gray-600 hover:text-primary"
-                }`}
-              >
-                <i className={`${tab.icon} text-lg`} />
-                {tab.label}
-                {savedTabs.has(tab.id) && (
-                  <span className="absolute top-1 right-1">
-                    <i className="mgc_check_circle_line text-green-600 text-xs" />
-                  </span>
-                )}
-              </button>
-            ))}
+          {/* Navigation Tabs */}
+          <div className="flex flex-wrap border-b border-gray-200/80 dark:border-gray-700 px-6 pt-3 bg-gray-50/50 dark:bg-gray-900/30 gap-1 overflow-x-auto">
+            {CREATE_TABS.map((tab) => {
+              const isCurrent = currentTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => {
+                    setCurrentTab(tab.id);
+                    clearTabErrors();
+                  }}
+                  className={`flex items-center gap-2 px-4 py-3 text-xs sm:text-sm font-semibold border-b-2 transition-all rounded-t-xl relative whitespace-nowrap ${
+                    isCurrent
+                      ? "border-primary text-primary bg-white dark:bg-gray-800 shadow-2xs -mb-px"
+                      : "border-transparent text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white"
+                  }`}
+                >
+                  <i className={`${tab.icon} text-base`} />
+                  <span>{tab.label}</span>
+                  {savedTabs.has(tab.id) && (
+                    <i className="mgc_check_circle_fill text-green-500 text-xs ml-0.5" />
+                  )}
+                </button>
+              );
+            })}
           </div>
 
-          <div className="p-4">
+          <div className="p-6">
             {currentTab === 0 && (
               <ProjectDetailsTab
                 data={details}
@@ -255,36 +265,47 @@ const ProjectsCreate = () => {
 
             {currentTab === 8 && <ReportsTab project={projectForReports} />}
 
-            <div className="flex justify-between mt-8">
+            {/* Action Buttons Bar */}
+            <div className="flex items-center justify-between mt-8 pt-5 border-t border-gray-100 dark:border-gray-700">
               <button
                 type="button"
                 onClick={handlePrevious}
                 disabled={currentTab === 0}
-                className="inline-flex items-center rounded-md border border-transparent bg-gray-400 px-4 py-2 text-sm font-medium text-white shadow-sm hover:bg-gray-500 disabled:opacity-50 flex gap-2"
+                className="px-5 py-2.5 rounded-xl border border-gray-300 dark:border-gray-600 text-sm font-semibold text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-gray-700 transition shadow-2xs disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-1.5"
               >
-                <i className="mgc_arrow_left_line me-2" /> Previous
+                <i className="mgc_arrow_left_line text-base" />
+                <span>Previous</span>
               </button>
-              {currentTab === CREATE_TABS.length - 1 ? (
-                <button
-                  type="button"
-                  onClick={handleFinish}
-                  disabled={isSavingTab}
-                  className="inline-flex items-center rounded-md border border-transparent bg-green-500 px-4 py-2 text-sm font-medium text-white shadow-sm hover:bg-green-600 disabled:opacity-50 flex gap-2"
-                >
-                  <i className="mgc_check_line me-2" />
-                  {isSavingTab ? "Finishing..." : "Finish"}
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={handleNext}
-                  disabled={isSavingTab}
-                  className="inline-flex items-center rounded-md border border-transparent bg-green-500 px-4 py-2 text-sm font-medium text-white shadow-sm hover:bg-green-600 disabled:opacity-50 flex gap-2"
-                >
-                  {isSavingTab ? "Saving..." : "Save & Next"}
-                  <i className="mgc_arrow_right_line ms-2" />
-                </button>
-              )}
+
+              <div className="flex items-center gap-3">
+                {currentTab === CREATE_TABS.length - 1 ? (
+                  <button
+                    type="button"
+                    onClick={handleFinish}
+                    disabled={isSavingTab}
+                    className="px-8 py-2.5 rounded-xl text-sm font-semibold text-white bg-primary hover:bg-primary/90 transition shadow-sm disabled:opacity-60 flex items-center gap-2"
+                  >
+                    {isSavingTab && (
+                      <div className="animate-spin rounded-full h-4 w-4 border-2 border-white border-t-transparent"></div>
+                    )}
+                    <i className="mgc_check_line text-base" />
+                    <span>Finish</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={handleNext}
+                    disabled={isSavingTab}
+                    className="px-8 py-2.5 rounded-xl text-sm font-semibold text-white bg-primary hover:bg-primary/90 transition shadow-sm disabled:opacity-60 flex items-center gap-2"
+                  >
+                    {isSavingTab && (
+                      <div className="animate-spin rounded-full h-4 w-4 border-2 border-white border-t-transparent"></div>
+                    )}
+                    <span>Save & Next</span>
+                    <i className="mgc_arrow_right_line text-base" />
+                  </button>
+                )}
+              </div>
             </div>
           </div>
         </div>

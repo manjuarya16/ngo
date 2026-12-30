@@ -180,7 +180,7 @@ const DonationsCreate = () => {
       setSelectedStateId("");
       setCities([]);
     }
-  }, [editId]);
+  }, [editId, isView, navigate]);
 
   /* ── lazy-load stock/asset items when the in-kind modal is first opened ── */
   const inkindLoadedRef = useRef(false);
@@ -198,9 +198,11 @@ const DonationsCreate = () => {
   /* ── populate form on edit ── */
   useEffect(() => {
     if (selectedDonation && editId) {
-      setFormData({
+      const populatedForm: Donation = {
         ...emptyForm(),
         ...selectedDonation,
+        branch_id: selectedDonation.branch_id ? String(selectedDonation.branch_id) : "",
+        donation_id: (selectedDonation as any).donation_id || editId,
         is_project_specific: Boolean(
           selectedDonation.is_project_specific ||
             selectedDonation.restricted_project_id,
@@ -233,11 +235,21 @@ const DonationsCreate = () => {
         donation_items: selectedDonation.donation_items || [],
         payment_transactions: selectedDonation.payment_transactions || [],
         receipts: selectedDonation.receipts || [],
-      });
-      setDonorId(selectedDonation.id || editId);
-      setDonationId((selectedDonation as any).donation_id || null);
+      };
+
+      if (
+        (populatedForm.donations && populatedForm.donations.length > 0) ||
+        (populatedForm.donation_items && populatedForm.donation_items.length > 0)
+      ) {
+        setFormData(clearDonationTabFields(populatedForm));
+      } else {
+        setFormData(populatedForm);
+      }
+
+      setDonorId(selectedDonation.id || null);
+      setDonationId((selectedDonation as any).donation_id || editId || null);
     }
-  }, [selectedDonation]);
+  }, [selectedDonation, editId]);
 
   /* ── helpers for building dropdown options ── */
   const dbOptsCallback = (key: keyof typeof dropdowns) =>
@@ -279,12 +291,6 @@ const DonationsCreate = () => {
   const preferredCauseOptions = useMemo(
     () =>
       buildMasterOptionsByCategory(donationMasters || [], "Preferred Cause"),
-    [donationMasters],
-  );
-
-  const paymentStatusOptions = useMemo(
-    () =>
-      buildMasterOptionsByCategory(donationMasters || [], "Payment Status"),
     [donationMasters],
   );
 
@@ -597,8 +603,21 @@ const DonationsCreate = () => {
         ids = await saveTab(6, donorId, donationId, getTabDataFn(5));
         const nextDonationId = ids?.donationId || donationId;
         if (ids && nextDonationId) {
+          const isProj = Boolean(
+            formData.is_project_specific ||
+              (formData.donations || [])[0]?.is_project_specific,
+          );
+          const projId =
+            (formData.is_project_specific
+              ? formData.restricted_project_id
+              : null) ||
+            (formData.donations || [])[0]?.restricted_project_id ||
+            null;
+
           const items = (formData.donation_items || []).map((item: any) => ({
             ...item,
+            is_project_specific: isProj,
+            restricted_project_id: isProj ? projId : null,
             estimated_value:
               item.estimated_value === "" ||
               item.estimated_value === undefined ||
@@ -708,17 +727,17 @@ const DonationsCreate = () => {
 
         await handleSuccessResponse("Tab details", "saved", null);
 
-        if (ids && ids.donationId) {
-          // Re-fetch donation to get generated IDs (like donation_items ids)
-          await getDonationById(ids.donationId);
-        }
-
-        if (ids && ids.donationId && !donationId) {
-          navigate(`/apps/donations/edit/${ids.donationId}`, { replace: true });
-        }
-
         if (navigateAfter) {
           navigate("/apps/donations");
+        } else {
+          if (ids && ids.donationId) {
+            // Re-fetch donation to get generated IDs (like donation_items ids)
+            await getDonationById(ids.donationId);
+          }
+
+          if (ids && ids.donationId && !donationId) {
+            setDonationId(ids.donationId);
+          }
         }
         return true;
       }
@@ -758,7 +777,6 @@ const DonationsCreate = () => {
     sourceAcquisitionOptions,
     industrySectorOptions,
     preferredCauseOptions,
-    paymentStatusOptions,
     dropdownsLoading,
     projectOptions,
     projectsLoading,
@@ -827,19 +845,16 @@ const DonationsCreate = () => {
                   type="button"
                   id={`tab-${tab.id}`}
                   onClick={() => setActiveTab(tab.id)}
-                  className={`relative flex items-center gap-2 px-5 py-3.5 text-sm font-medium whitespace-nowrap transition-all duration-200 border-b-2 ${
+                  className={`flex items-center gap-2 px-5 py-3 text-xs sm:text-sm font-semibold border-b-2 transition-all rounded-t-xl relative whitespace-nowrap ${
                     activeTab === tab.id
-                      ? "border-blue-600 text-blue-600 dark:text-blue-400 bg-blue-50/50 dark:bg-blue-900/10"
-                      : activeTab > tab.id
-                        ? "border-transparent text-green-600 dark:text-green-400 hover:bg-gray-50 dark:hover:bg-gray-800/50"
-                        : "border-transparent text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-800/50"
+                      ? "border-primary text-primary bg-white dark:bg-gray-800 shadow-2xs -mb-px"
+                      : "border-transparent text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white"
                   }`}
                 >
-                  {/* Tab Number */}
                   <span
-                    className={`inline-flex items-center justify-center w-6 h-6 rounded text-xs font-bold ${
+                    className={`inline-flex items-center justify-center w-5 h-5 rounded-md text-xs font-bold ${
                       activeTab === tab.id
-                        ? "bg-blue-600 text-white"
+                        ? "bg-primary text-white"
                         : activeTab > tab.id
                           ? "bg-green-500 text-white"
                           : "bg-gray-200 dark:bg-gray-700 text-gray-600 dark:text-gray-400"
@@ -851,7 +866,7 @@ const DonationsCreate = () => {
                       index + 1
                     )}
                   </span>
-                  {tab.label}
+                  <span>{tab.label}</span>
                 </button>
               ))}
             </div>
@@ -859,45 +874,45 @@ const DonationsCreate = () => {
         </div>
 
         {/* ── TAB CONTENT ── */}
-        <div className="mb-4">{renderTab()}</div>
+        <div className="mb-6">{renderTab()}</div>
 
         {/* ── ACTION BUTTONS ── */}
-        <div className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-xl px-6 py-4 shadow-sm">
+        <div className="bg-white dark:bg-gray-800 border border-gray-200/80 dark:border-gray-700 rounded-xl p-6 shadow-sm">
           {!isView && (
             <div className="flex justify-between items-center">
               <button
                 type="button"
                 onClick={() => setActiveTab((t) => Math.max(0, t - 1))}
                 disabled={activeTab === 0}
-                className="inline-flex items-center rounded-md border border-transparent bg-gray-400 px-4 py-2 text-sm font-medium text-white shadow-sm hover:bg-gray-500 disabled:opacity-50 flex gap-2"
+                className="px-5 py-2.5 rounded-xl border border-gray-300 dark:border-gray-600 text-sm font-semibold text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-gray-700 transition shadow-2xs disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-1.5"
               >
-                <i className="mgc_arrow_left_line" /> Previous
+                <i className="mgc_arrow_left_line text-base" />
+                <span>Previous</span>
               </button>
 
-              <div className="flex gap-3">
+              <div className="flex items-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => navigate("/apps/donations")}
+                  disabled={isSubmitting}
+                  className="px-6 py-2.5 rounded-xl border border-gray-300 dark:border-gray-600 text-sm font-semibold text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-gray-700 transition shadow-2xs"
+                >
+                  Cancel
+                </button>
                 {activeTab === 0 && (
                   <button
                     type="button"
                     onClick={handleSaveAndNext}
                     disabled={isSubmitting || loading}
-                    className="inline-flex items-center rounded-md border border-transparent bg-green-500 px-4 py-2 text-sm font-medium text-white shadow-sm hover:bg-green-600 disabled:opacity-50 flex gap-2"
+                    className="px-8 py-2.5 rounded-xl text-sm font-semibold text-white bg-primary hover:bg-primary/90 transition shadow-sm disabled:opacity-60 flex items-center gap-2"
                   >
-                    {isSubmitting ? (
-                      <span className="inline-block animate-spin">⌛</span>
-                    ) : (
-                      <i className="mgc_arrow_right_line" />
+                    {(isSubmitting || loading) && (
+                      <div className="animate-spin rounded-full h-4 w-4 border-2 border-white border-t-transparent"></div>
                     )}
-                    Save & Next
+                    <span>Save & Proceed</span>
+                    <i className="mgc_arrow_right_line text-base" />
                   </button>
                 )}
-                <button
-                  type="button"
-                  onClick={() => navigate("/apps/donations")}
-                  disabled={isSubmitting}
-                  className="inline-flex items-center rounded-md border border-transparent bg-gray-400 px-4 py-2 text-sm font-medium text-white shadow-sm hover:bg-gray-500 disabled:opacity-50"
-                >
-                  Cancel
-                </button>
               </div>
             </div>
           )}
@@ -908,15 +923,16 @@ const DonationsCreate = () => {
                 type="button"
                 onClick={() => setActiveTab((t) => Math.max(0, t - 1))}
                 disabled={activeTab === 0}
-                className="btn bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-200 disabled:opacity-40 px-5 py-2.5 rounded-lg flex items-center gap-2"
+                className="px-5 py-2.5 rounded-xl border border-gray-300 dark:border-gray-600 text-sm font-semibold text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-gray-700 transition shadow-2xs disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-1.5"
               >
-                <i className="mgc_arrow_left_line" /> Previous
+                <i className="mgc_arrow_left_line text-base" />
+                <span>Previous</span>
               </button>
-              <div className="flex gap-3">
+              <div className="flex items-center gap-3">
                 <button
                   type="button"
                   onClick={() => navigate("/apps/donations")}
-                  className="btn bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-200 px-5 py-2.5 rounded-lg"
+                  className="px-6 py-2.5 rounded-xl border border-gray-300 dark:border-gray-600 text-sm font-semibold text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-gray-700 transition shadow-2xs"
                 >
                   Back to List
                 </button>
@@ -924,9 +940,10 @@ const DonationsCreate = () => {
                   <button
                     type="button"
                     onClick={() => navigate(`/apps/donations/edit/${editId}`)}
-                    className="btn bg-blue-600 text-white hover:bg-blue-700 px-5 py-2.5 rounded-lg flex items-center gap-2"
+                    className="px-6 py-2.5 rounded-xl text-sm font-semibold text-white bg-primary hover:bg-primary/90 transition shadow-sm flex items-center gap-1.5"
                   >
-                    <i className="mgc_edit_line" /> Edit
+                    <i className="mgc_edit_line text-base" />
+                    <span>Edit Record</span>
                   </button>
                 )}
               </div>
@@ -936,9 +953,10 @@ const DonationsCreate = () => {
                   setActiveTab((t) => Math.min(TABS.length - 1, t + 1))
                 }
                 disabled={activeTab === TABS.length - 1}
-                className="btn bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-200 disabled:opacity-40 px-5 py-2.5 rounded-lg flex items-center gap-2"
+                className="px-5 py-2.5 rounded-xl border border-gray-300 dark:border-gray-600 text-sm font-semibold text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-gray-700 transition shadow-2xs disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-1.5"
               >
-                Next <i className="mgc_arrow_right_line" />
+                <span>Next</span>
+                <i className="mgc_arrow_right_line text-base" />
               </button>
             </div>
           )}

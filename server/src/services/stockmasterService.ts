@@ -10,6 +10,7 @@ import type {
 } from "@src/interfaces/stockmasterInterface";
 
 import HttpStatusCodes from "@src/common/constants/HttpStatusCodes";
+import { getActiveOrganizationId } from "@src/common/util/tenantHelper";
 
 const logger = pino();
 
@@ -21,10 +22,12 @@ const getStockMasterDetails = async (
 
   try {
     connection = await pool.connect();
+    const orgId = getActiveOrganizationId(req);
 
-    const query = "SELECT * FROM public.fn_get_all_stock_master()";
-    const result = await connection.query(query);
-
+    const result = await connection.query(
+      `SELECT * FROM public.fn_get_all_stock_master($1)`,
+      [orgId],
+    );
     const stockTypes: StockTypeDetails[] = result.rows;
 
     res.status(HttpStatusCodes.OK).json({
@@ -66,7 +69,8 @@ const addStockMasterType = async (
 
     const { parent_id, type_name, description, status, unit, location, opening_quantity, consumable_type, expiry_date }: any =
       req.body;
-    const query = "SELECT public.fn_add_stock_master($1,$2,$3,$4,$5,$6,$7,$8,$9) AS id";
+    const orgId = getActiveOrganizationId(req);
+    const query = "SELECT public.fn_add_stock_master($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) AS id";
 
     const result = await connection.query(query, [
       parent_id,
@@ -78,6 +82,7 @@ const addStockMasterType = async (
       opening_quantity !== undefined && opening_quantity !== "" ? Number(opening_quantity) : null,
       consumable_type ?? null,
       expiry_date ?? null,
+      orgId,
     ]);
 
     const newId = result.rows[0]?.id ?? null;
@@ -153,6 +158,8 @@ const addCategoryType = async (req: Request, res: Response): Promise<void> => {
       return;
     }
 
+    const orgId = getActiveOrganizationId(req);
+
     const createStockMaster = async (
       parentId: number | null,
       typeName: string,
@@ -160,7 +167,7 @@ const addCategoryType = async (req: Request, res: Response): Promise<void> => {
       statusValue: string,
     ) => {
       const insertQuery =
-        "SELECT public.fn_add_stock_master($1,$2,$3,$4,$5,$6,$7,$8,$9) AS id";
+        "SELECT public.fn_add_stock_master($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) AS id";
       const insertResult = await connection!.query(insertQuery, [
         parentId,
         typeName,
@@ -171,8 +178,10 @@ const addCategoryType = async (req: Request, res: Response): Promise<void> => {
         null,
         null,
         null,
+        orgId,
       ]);
-      return insertResult.rows[0]?.id as number | null;
+      const newId = insertResult.rows[0]?.id as number | null;
+      return newId;
     };
 
     if (!parentId) {
@@ -275,8 +284,9 @@ const updateStockMasterType = async (
 
     const { id, parent_id, type_name, description, status, unit, location, opening_quantity, consumable_type, expiry_date }: any =
       req.body;
+    const orgId = getActiveOrganizationId(req);
 
-    const query = "SELECT public.fn_update_stock_master($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)";
+    const query = "SELECT public.fn_update_stock_master($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)";
 
     await connection.query(query, [
       id,
@@ -289,6 +299,7 @@ const updateStockMasterType = async (
       opening_quantity !== undefined && opening_quantity !== "" ? Number(opening_quantity) : null,
       consumable_type ?? null,
       expiry_date ?? null,
+      orgId,
     ]);
 
     res.status(HttpStatusCodes.OK).json({
@@ -409,14 +420,17 @@ const getStockMasterValuesByParentId = async (
 
   try {
     const { parentId } = req.params;
+    const orgId = getActiveOrganizationId(req);
 
-    const query = "SELECT * FROM public.fn_get_stock_master_values($1)";
-
-    const result = await connection.query(query, [parentId]);
+    const result = await connection.query(
+      `SELECT * FROM public.fn_get_stock_master_values_by_parent($1, $2)`,
+      [parentId === "null" ? null : parentId, orgId],
+    );
+    const data = result.rows;
 
     res.status(200).json({
       success: true,
-      data: result.rows,
+      data,
     });
   } catch (error: unknown) {
     if (error instanceof Error) {
@@ -447,13 +461,16 @@ const getStockMasterCategories = async (
   const connection = await pool.connect();
 
   try {
+    const orgId = getActiveOrganizationId(req);
     const result = await connection.query(
-      "SELECT * FROM public.fn_get_all_stock_master()",
+      `SELECT * FROM public.fn_get_all_stock_master($1) WHERE parent_id IS NULL OR parent_id = 0`,
+      [orgId],
     );
+    const data = result.rows;
 
     res.status(200).json({
       success: true,
-      data: result.rows,
+      data,
     });
   } catch (error: unknown) {
     if (error instanceof Error) {

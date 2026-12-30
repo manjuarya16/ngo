@@ -17,6 +17,8 @@ const IDLE_TIMEOUT = process.env.PG_IDLE_TIMEOUT
   ? parseInt(process.env.PG_IDLE_TIMEOUT, 10)
   : 10000;
 
+const sslMode = process.env.PGSSLMODE;
+
 const pool = new Pool({
   user: process.env.PGUSER,
   host: process.env.PGHOST,
@@ -30,32 +32,21 @@ const pool = new Pool({
   allowExitOnIdle: true,
   keepAlive: true,
   keepAliveInitialDelayMillis: 10000,
-  ...(process.env.PGSSLMODE === 'require' && { ssl: { rejectUnauthorized: false } }),
+  ...(sslMode === 'require' || sslMode === 'verify-full' ? {
+    ssl: {
+      rejectUnauthorized: false,
+      ...(sslMode === 'verify-full' ? { ca: process.env.PGSSLROOTCERT } : {}),
+    },
+  } : {}),
 });
 
 // Initial connection test (non-blocking)
+// Note: Anonymous Donors are now seeded per-organization via fn_seed_organization_master_data
+// when a new organization is created. No global anonymous donor is needed.
 pool
   .connect()
   .then(async (client) => {
     logger.info("PostgreSQL connected successfully");
-    try {
-      const checkResult = await client.query(
-        "SELECT id FROM donors WHERE donor_name = 'Anonymous Donor' OR email = 'anonymous@example.com' LIMIT 1"
-      );
-      if (checkResult.rows.length === 0) {
-        logger.info("Seeding Anonymous Donor...");
-        await client.query(`
-          INSERT INTO donors (
-            donor_code, donor_name, email, mobile, address_id, is_anonymous, status, kyc_status, donor_since
-          ) VALUES (
-            'DON-ANON', 'Anonymous Donor', 'anonymous@example.com', '9999999999', NULL, true, 'Active', 'Verified', NOW()
-          )
-        `);
-        logger.info("Anonymous Donor seeded successfully");
-      }
-    } catch (seedErr) {
-      logger.error({ err: seedErr }, "Failed to seed Anonymous Donor");
-    }
     client.release();
   })
   .catch((err) => {
@@ -110,13 +101,36 @@ pool.connect = async (...args: any[]) => {
 
 export default pool;
 
-// Wrap query to log parameter details on certain DB errors (helps debug invalid UUID inputs)
+const isConnectionError = (err: any) => {
+  if (!err) return false;
+  const msg = (err.message || "").toLowerCase();
+  const code = (err.code || "").toUpperCase();
+  return (
+    code === "ECONNRESET" ||
+    code === "ETIMEDOUT" ||
+    code === "ECONNREFUSED" ||
+    code === "57P01" ||
+    code === "57P02" ||
+    code === "57P03" ||
+    msg.includes("connection terminated") ||
+    msg.includes("connection closed") ||
+    msg.includes("socket closed") ||
+    msg.includes("etimedout") ||
+    msg.includes("econnreset")
+  );
+};
+
+// Wrap query to log parameter details and auto-retry on transient disconnects
 const _origQuery = pool.query.bind(pool);
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 (pool as any).query = async (text: any, params?: any) => {
   try {
     return await _origQuery(text, params);
   } catch (err: any) {
+    if (isConnectionError(err)) {
+      logger.warn({ err: err.message }, "Transient DB connection error; retrying query once...");
+      return await _origQuery(text, params);
+    }
     try {
       const msg = err && (err.message || err.toString());
       if (

@@ -15,7 +15,6 @@ interface RegistrationTabProps {
   volunteerMasters: VolunteerMaster[];
   register: UseFormRegister<VolunteerFormData>;
   errors: FieldErrors<VolunteerFormData>;
-  watch?: any;
   trigger: any;
   isEdit: boolean;
   nextCode: string;
@@ -24,6 +23,7 @@ interface RegistrationTabProps {
   states: Array<any>;
   cities: Array<any>;
   watchCityId: any;
+  watchIdProofType?: string;
   branchOptions: Array<{ id: number | string; name: string }>;
   departmentOptions: Array<{ id: number | string; name: string }>;
   users: Array<any>;
@@ -40,7 +40,6 @@ const RegistrationTab = ({
   volunteerMasters,
   register,
   errors,
-  watch,
   trigger,
   isEdit,
   nextCode,
@@ -49,6 +48,7 @@ const RegistrationTab = ({
   states,
   cities,
   watchCityId,
+  watchIdProofType,
   branchOptions,
   departmentOptions,
   users,
@@ -58,9 +58,29 @@ const RegistrationTab = ({
   existingAgreement,
   existingPoliceVerification,
 }: RegistrationTabProps) => {
-  const renderSelect = makeRenderSelect(register, errors, watch);
+  const renderSelect = makeRenderSelect(register, errors);
   const renderFieldErrors = makeRenderFieldErrors(errors);
   const cls = makeInputCls(errors);
+
+  const getIdNumberPlaceholder = (type?: string) => {
+    const t = (type || "").toLowerCase().trim();
+    if (t.includes("aadhaar")) return "12-digit Aadhaar Number (e.g. 123456789012)";
+    if (t.includes("pan")) return "10-character PAN (e.g. ABCDE1234F)";
+    if (t.includes("voter")) return "10-character Voter ID (e.g. ABC1234567)";
+    if (t.includes("passport")) return "8-character Passport Number (e.g. A1234567)";
+    if (t.includes("driving") || t.includes("licence") || t.includes("license")) return "Driving Licence No (e.g. MH1420110012345)";
+    return "ID number";
+  };
+
+  const getIdNumberMaxLength = (type?: string) => {
+    const t = (type || "").toLowerCase().trim();
+    if (t.includes("aadhaar")) return 12;
+    if (t.includes("pan")) return 10;
+    if (t.includes("voter")) return 10;
+    if (t.includes("passport")) return 8;
+    if (t.includes("driving") || t.includes("licence") || t.includes("license")) return 20;
+    return 50;
+  };
 
   const handleViewFile = (e: React.MouseEvent<HTMLAnchorElement>, url: string) => {
     if (url.startsWith("data:")) {
@@ -124,7 +144,7 @@ const RegistrationTab = ({
             placeholder="First name"
             {...register("first_name")}
             onKeyDown={(e) => {
-              if (e.key === " " || e.key === "Tab") e.preventDefault();
+              if (e.key === " ") e.preventDefault();
             }}
             onInput={(e) => {
               const input = e.target as HTMLInputElement;
@@ -149,7 +169,7 @@ const RegistrationTab = ({
             placeholder="Last name"
             {...register("last_name")}
             onKeyDown={(e) => {
-              if (e.key === " " || e.key === "Tab") e.preventDefault();
+              if (e.key === " ") e.preventDefault();
             }}
             onInput={(e) => {
               const input = e.target as HTMLInputElement;
@@ -200,12 +220,11 @@ const RegistrationTab = ({
           <Field label="ID Proof Type" required>
             <select
               className={cls("id_proof_type")}
-              value={watch ? (watch("id_proof_type") || "") : ""}
-              {...register("id_proof_type", {
-                onChange: () => {
-                  trigger("id_number");
-                },
-              })}
+              {...register("id_proof_type")}
+              onChange={(e) => {
+                register("id_proof_type").onChange(e);
+                trigger("id_number");
+              }}
             >
               <option value="">Select ID Proof Type</option>
               <option value="Aadhaar card">Aadhaar card</option>
@@ -222,8 +241,18 @@ const RegistrationTab = ({
             <input
               type="text"
               className={cls("id_number")}
-              placeholder="ID number"
+              placeholder={getIdNumberPlaceholder(watchIdProofType)}
+              maxLength={getIdNumberMaxLength(watchIdProofType)}
               {...register("id_number")}
+              onInput={(e) => {
+                const input = e.target as HTMLInputElement;
+                const t = (watchIdProofType || "").toLowerCase().trim();
+                if (t.includes("aadhaar")) {
+                  input.value = input.value.replace(/[^0-9]/g, "");
+                } else if (t.includes("pan") || t.includes("voter") || t.includes("passport")) {
+                  input.value = input.value.toUpperCase().replace(/[^A-Z0-9]/g, "");
+                }
+              }}
             />
             {renderFieldErrors("id_number")}
           </Field>
@@ -279,7 +308,6 @@ const RegistrationTab = ({
             type="tel"
             className={cls("mobile")}
             placeholder="10-digit number"
-            maxLength={10}
             {...register("mobile")}
             onInput={(e) => {
               const input = e.target as HTMLInputElement;
@@ -302,7 +330,8 @@ const RegistrationTab = ({
             <input
               type="password"
               className={cls("password")}
-              placeholder="Minimum 8 characters"
+              placeholder="Min 8, Max 50 characters"
+              maxLength={50}
               autoComplete="new-password"
               {...register("password" as any)}
             />
@@ -314,12 +343,7 @@ const RegistrationTab = ({
             type="tel"
             className={cls("whatsapp_number")}
             placeholder="If different from mobile"
-            maxLength={10}
             {...register("whatsapp_number")}
-            onInput={(e) => {
-              const input = e.target as HTMLInputElement;
-              input.value = input.value.replace(/[^0-9]/g, "");
-            }}
           />
           {renderFieldErrors("whatsapp_number")}
         </Field>
@@ -372,7 +396,6 @@ const RegistrationTab = ({
             type="text"
             className={cls("pincode")}
             placeholder="6 digits"
-            maxLength={6}
             {...register("pincode")}
             onInput={(e) => {
               const input = e.target as HTMLInputElement;
@@ -385,7 +408,6 @@ const RegistrationTab = ({
         <Field label="Country">
           <select
             className={cls("country")}
-            value={watch ? (watch("country" as any) || "") : ""}
             {...register("country" as any)}
           >
             <option value="">Select Country</option>
@@ -397,7 +419,6 @@ const RegistrationTab = ({
         <Field label="Address Type">
           <select
             className={cls("address_type")}
-            value={watch ? (watch("address_type" as any) || "home") : "home"}
             {...register("address_type" as any)}
           >
             <option value="home">Home</option>
@@ -531,8 +552,6 @@ const RegistrationTab = ({
           <input
             type="tel"
             className={cls("emergency_contact_phone")}
-            placeholder="10-digit number"
-            maxLength={10}
             {...register("emergency_contact_phone")}
             onInput={(e) => {
               const input = e.target as HTMLInputElement;
@@ -558,7 +577,7 @@ const RegistrationTab = ({
           />
           {renderFieldErrors("agreement_date")}
         </Field>
-        <Field label="Agreement Document" required={!isEdit}>
+        <Field label="Agreement Document">
           <input
             type="file"
             className={cls("agreement_document")}
@@ -634,7 +653,6 @@ const RegistrationTab = ({
         <Field label="Branch">
           <select
             className={cls("branch_id")}
-            value={watch ? (watch("branch_id") != null ? String(watch("branch_id")) : "") : ""}
             {...register("branch_id", { valueAsNumber: true })}
           >
             <option value="">— select branch —</option>
@@ -649,7 +667,6 @@ const RegistrationTab = ({
         <Field label="Department">
           <select
             className={cls("department_id")}
-            value={watch ? (watch("department_id") != null ? String(watch("department_id")) : "") : ""}
             {...register("department_id", { valueAsNumber: true })}
           >
             <option value="">— select department —</option>
@@ -671,11 +688,7 @@ const RegistrationTab = ({
           {renderFieldErrors("joining_date")}
         </Field>
         <Field label="Status" required>
-          <select
-            className={cls("status")}
-            value={watch ? (watch("status") || "active") : "active"}
-            {...register("status")}
-          >
+          <select className={cls("status")} {...register("status")}>
             {getOptions("status").map((s) => (
               <option key={s.value} value={s.value}>
                 {s.label.replace("_", " ").replace(/\b\w/g, (l: string) => l.toUpperCase())}
@@ -685,11 +698,7 @@ const RegistrationTab = ({
           {renderFieldErrors("status")}
         </Field>
         <Field label="Exit Reason (if applicable)">
-          <select
-            className={cls("exit_reason")}
-            value={watch ? (watch("exit_reason") || "") : ""}
-            {...register("exit_reason")}
-          >
+          <select className={cls("exit_reason")} {...register("exit_reason")}>
             <option value="">—</option>
             {getOptions("exit_reason").map((r) => (
               <option key={r.value} value={r.value}>{r.label}</option>
@@ -705,15 +714,11 @@ const RegistrationTab = ({
           />
           {renderFieldErrors("exit_date")}
         </Field>
-        <Field label="Coordinator" required>
+        <Field label="Coordinator">
           <select
             className={cls("coordinator_user_id")}
-            value={watch ? (watch("coordinator_user_id") != null ? String(watch("coordinator_user_id")) : "") : ""}
             {...register("coordinator_user_id", {
-              setValueAs: (v) =>
-                v === "" || v === null || v === undefined || isNaN(Number(v)) || Number(v) <= 0
-                  ? undefined
-                  : Number(v),
+              setValueAs: (v) => (v === "" ? null : Number(v)),
             })}
           >
             <option value="">Select Coordinator</option>

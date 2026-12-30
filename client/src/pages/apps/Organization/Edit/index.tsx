@@ -159,31 +159,14 @@ const OrganizationEdit = () => {
     const img = organization.org_img || organization.logo;
     if (img) setOrgImgPreview(img);
 
-    // resolve state_id & city_id → load cities
-    const resolvedStateId =
-      organization.state_id != null && organization.state_id !== ""
-        ? Number(organization.state_id)
-        : organization.address_master?.state_id != null &&
-            organization.address_master?.state_id !== ""
-          ? Number(organization.address_master.state_id)
-          : null;
-
-    const resolvedCityId =
-      organization.city_id != null && organization.city_id !== ""
-        ? Number(organization.city_id)
-        : organization.address_master?.city_id != null &&
-            organization.address_master?.city_id !== ""
-          ? Number(organization.address_master.city_id)
-          : null;
-
-    if (resolvedStateId) {
+    // resolve state_id → load cities
+    if (organization.state_id) {
       setFormData((prev: any) => ({
         ...prev,
-        state_id: resolvedStateId,
-        city_id: resolvedCityId ?? prev.city_id,
+        state_id: organization.state_id,
       }));
       commonAPI
-        .getCitiesByState(resolvedStateId)
+        .getCitiesByState(organization.state_id)
         .then((res) => {
           const raw = res?.data?.data || [];
           const filtered = raw.filter(
@@ -192,10 +175,10 @@ const OrganizationEdit = () => {
               (c.name || c.city || c.city_name || c.value)?.toString().trim(),
           );
           setCities(filtered);
-          if (resolvedCityId) {
+          if (organization.city_id) {
             setFormData((prev: any) => ({
               ...prev,
-              city_id: resolvedCityId,
+              city_id: organization.city_id,
             }));
           }
         })
@@ -313,22 +296,8 @@ const OrganizationEdit = () => {
         chairperson_name: formData.chairperson_name,
         chairperson_contact: formData.chairperson_contact,
         street: formData.street,
-        state_id:
-          formData.state_id != null && formData.state_id !== ""
-            ? Number(formData.state_id)
-            : null,
-        city_id:
-          formData.city_id != null && formData.city_id !== ""
-            ? Number(formData.city_id)
-            : null,
-        city:
-          formData.city_id != null && formData.city_id !== ""
-            ? Number(formData.city_id)
-            : null,
-        state:
-          formData.state_id != null && formData.state_id !== ""
-            ? Number(formData.state_id)
-            : null,
+        city: formData.city_id ?? (formData.state_id != null ? 0 : null),
+        state: formData.state_id ?? null,
         postal_code: formData.postal_code,
         country: formData.country,
         address_type: formData.address_type || "home",
@@ -406,219 +375,225 @@ const OrganizationEdit = () => {
         ]}
       />
 
-      <div className="grid lg:grid-cols-4 gap-6">
-        {/* Logo */}
-        <div className="col-span-1 flex flex-col gap-6">
-          <div className="card p-6">
-            <SectionHeader title="Logo" icon="mgc_pic_2_line" />
-            <p className="text-xs text-gray-500 mb-4">
-              Note: Image dimensions should be approximately{" "}
-              {IMAGE_UPLOAD.REQUIRED_WIDTH}x{IMAGE_UPLOAD.REQUIRED_HEIGHT}{" "}
-              pixels.
-            </p>
-            <FileUploader
-              icon="mgc_pic_2_line text-8xl text-gray-700"
-              accept={{
-                "image/jpeg": [".jpeg", ".jpg"],
-                "image/png": [".png"],
-                "image/gif": [".gif"],
-                "image/webp": [".webp"],
-              }}
-              maxFiles={1}
-              initialPreview={orgImgPreview}
-              previewClass="h-60 w-60"
-              onFileUpload={async (files: File[]) => {
-                if (!files?.length) return;
+      <div className="space-y-6 pb-10">
+        {/* ─── Card 1: Basic Information & Mission ───────────────────────────── */}
+        <div className="bg-white dark:bg-gray-800 rounded-xl border border-gray-200/80 dark:border-gray-700 shadow-sm p-6 space-y-5">
+          <SectionHeader
+            title="Basic Information & Mission"
+            icon="mgc_building_2_line"
+          />
 
-                const file = files[files.length - 1];
+          {/* Compact Logo Upload Row */}
+          <div className="flex items-center gap-4 p-4 rounded-xl bg-gray-50/80 dark:bg-gray-750/70 border border-gray-200/60 dark:border-gray-700">
+            <div className="w-16 h-16 rounded-xl bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 p-1 flex items-center justify-center shrink-0 overflow-hidden shadow-2xs">
+              {orgImgPreview || organization?.logo ? (
+                <img
+                  src={orgImgPreview || organization?.logo}
+                  alt="Logo"
+                  className="w-full h-full object-contain rounded-lg"
+                />
+              ) : (
+                <i className="mgc_building_2_line text-3xl text-primary"></i>
+              )}
+            </div>
+            <div className="flex-1 min-w-0">
+              <p className="text-sm font-bold text-gray-800 dark:text-gray-200">Organization Logo</p>
+              <p className="text-xs text-gray-500 dark:text-gray-400">PNG, JPG, WEBP (recommended approx. {IMAGE_UPLOAD.REQUIRED_WIDTH}x{IMAGE_UPLOAD.REQUIRED_HEIGHT}px)</p>
+              <div className="mt-2 flex items-center gap-2">
+                <label className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-primary bg-primary/10 hover:bg-primary/20 rounded-lg cursor-pointer transition">
+                  <i className="mgc_upload_2_line text-sm"></i>
+                  <span>{orgImgPreview || organization?.logo ? "Change Logo" : "Upload Logo"}</span>
+                  <input
+                    type="file"
+                    accept="image/jpeg,image/png,image/gif,image/webp"
+                    className="hidden"
+                    onChange={async (e) => {
+                      const file = e.target.files?.[0];
+                      if (!file) return;
 
-                // Extra validation
-                if (!file.type.startsWith("image/")) {
-                  handleErrorResponse(
-                    "Organization Logo",
-                    "upload",
-                    "Only image files are allowed.",
-                  );
-                  return;
-                }
+                      if (!file.type.startsWith("image/")) {
+                        handleErrorResponse(
+                          "Organization Logo",
+                          "upload",
+                          "Only image files are allowed.",
+                        );
+                        return;
+                      }
 
-                const recordId =
-                  Number(
-                    organization?.numeric_id ??
-                      organization?.id ??
-                      organization?.raw?.id ??
-                      formData.id,
-                  ) || 0;
+                      const recordId =
+                        Number(
+                          organization?.numeric_id ??
+                            organization?.id ??
+                            organization?.raw?.id ??
+                            formData.id,
+                        ) || 0;
 
-                if (!recordId || recordId <= 0) {
-                  return;
-                }
+                      if (!recordId || recordId <= 0) {
+                        handleErrorResponse(
+                          "Organization Logo",
+                          "upload",
+                          "Please save organization before uploading a logo.",
+                        );
+                        return;
+                      }
 
-                try {
-                  const dataUrl = await new Promise<string>(
-                    (resolve, reject) => {
-                      const reader = new FileReader();
-                      reader.onload = () => resolve(reader.result as string);
-                      reader.onerror = reject;
-                      reader.readAsDataURL(file);
-                    },
-                  );
+                      try {
+                        const dataUrl = await new Promise<string>(
+                          (resolve, reject) => {
+                            const reader = new FileReader();
+                            reader.onload = () => resolve(reader.result as string);
+                            reader.onerror = reject;
+                            reader.readAsDataURL(file);
+                          },
+                        );
 
-                  // Dimension validation
-                  const img = new Image();
-                  img.src = dataUrl;
-                  await new Promise((resolve, reject) => {
-                    img.onload = resolve;
-                    img.onerror = reject;
-                  });
+                        const img = new Image();
+                        img.src = dataUrl;
+                        await new Promise((resolve, reject) => {
+                          img.onload = resolve;
+                          img.onerror = reject;
+                        });
 
-                  const isWidthValid =
-                    Math.abs(img.width - IMAGE_UPLOAD.REQUIRED_WIDTH) <=
-                    IMAGE_UPLOAD.TOLERANCE_WIDTH;
-                  const isHeightValid =
-                    Math.abs(img.height - IMAGE_UPLOAD.REQUIRED_HEIGHT) <=
-                    IMAGE_UPLOAD.TOLERANCE_HEIGHT;
+                        const isWidthValid =
+                          Math.abs(img.width - IMAGE_UPLOAD.REQUIRED_WIDTH) <=
+                          IMAGE_UPLOAD.TOLERANCE_WIDTH;
+                        const isHeightValid =
+                          Math.abs(img.height - IMAGE_UPLOAD.REQUIRED_HEIGHT) <=
+                          IMAGE_UPLOAD.TOLERANCE_HEIGHT;
 
-                  if (!isWidthValid || !isHeightValid) {
-                    handleErrorResponse(
-                      "Organization Logo",
-                      "upload",
-                      `Image dimensions should be near ${IMAGE_UPLOAD.REQUIRED_WIDTH}x${IMAGE_UPLOAD.REQUIRED_HEIGHT} pixels. The uploaded image is ${img.width}x${img.height} pixels.`,
-                    );
-                    return;
-                  }
+                        if (!isWidthValid || !isHeightValid) {
+                          handleErrorResponse(
+                            "Organization Logo",
+                            "upload",
+                            `Image dimensions should be near ${IMAGE_UPLOAD.REQUIRED_WIDTH}x${IMAGE_UPLOAD.REQUIRED_HEIGHT} pixels. The uploaded image is ${img.width}x${img.height} pixels.`,
+                          );
+                          return;
+                        }
 
-                  const payload = {
-                    tableName: "organizations",
-                    columnName: "logo",
-                    recordId: Number(recordId),
-                    filename: file.name,
-                    content: dataUrl,
-                  };
+                        const payload = {
+                          tableName: "organizations",
+                          columnName: "logo",
+                          recordId: Number(recordId),
+                          filename: file.name,
+                          content: dataUrl,
+                        };
 
-                  const uploadResp = await commonAPI.uploadBase64ToDb(payload);
+                        const uploadResp = await commonAPI.uploadBase64ToDb(payload);
+                        if (uploadResp?.data?.data?.logo) {
+                          setOrgImgPreview(uploadResp.data.data.logo);
+                        }
+                      } catch (err) {
+                        console.error("Logo upload failed:", err);
+                      } finally {
+                        try {
+                          await getOrganization();
+                        } catch (_) {}
+                      }
+                    }}
+                  />
+                </label>
+              </div>
+            </div>
+          </div>
 
-                  if (uploadResp?.data?.data?.logo) {
-                    setOrgImgPreview(uploadResp.data.data.logo);
-                  }
-                } catch (err) {
-                  console.error("Logo upload failed:", err);
-                } finally {
-                  try {
-                    await getOrganization();
-                  } catch (_) {}
-                }
-              }}
+          <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-5">
+            {basicInfoFields
+              .filter((f) => f.key !== "ngo_objective")
+              .map((field) => (
+                <FormField
+                  key={field.key}
+                  field={field}
+                  value={formData[field.key] ?? ""}
+                  onChange={handleChange}
+                  error={errors[field.key]}
+                />
+              ))}
+          </div>
+
+          <div>
+            <label className="block text-sm font-semibold text-gray-700 dark:text-gray-300 mb-1.5">
+              NGO Objective / Mission
+            </label>
+            <textarea
+              name="ngo_objective"
+              className={`form-input w-full text-sm leading-relaxed ${errors.ngo_objective ? "border-red-500 focus:ring-red-500 focus:border-red-500" : ""}`}
+              rows={4}
+              value={formData.ngo_objective || ""}
+              onChange={handleChange}
+              placeholder="Enter NGO mission and core objectives..."
             />
+            {errors.ngo_objective && (
+              <p className="mt-1 text-xs text-red-500">
+                {errors.ngo_objective}
+              </p>
+            )}
           </div>
         </div>
 
-        {/* Form sections */}
-        <div className="lg:col-span-3 space-y-6">
-          {/* Basic Info */}
-          <div className="card p-6">
-            <SectionHeader
-              title="Basic Information"
-              icon="mgc_building_2_line"
-            />
-            <div className="grid md:grid-cols-2 gap-4">
-              {basicInfoFields
-                .filter((f) => f.key !== "ngo_objective")
-                .map((field) => (
-                  <FormField
-                    key={field.key}
-                    field={field}
-                    value={formData[field.key] ?? ""}
-                    onChange={handleChange}
-                    error={errors[field.key]}
-                  />
-                ))}
-            </div>
-          </div>
-
-          {/* NGO Objective (full width) */}
-          <div className="card p-6">
-            <SectionHeader title="NGO Objective" icon="mgc_book_open_line" />
-            <div>
-              <textarea
-                name="ngo_objective"
-                className={`form-input w-full ${errors.ngo_objective ? "border-red-500 focus:ring-red-500 focus:border-red-500" : ""}`}
-                rows={4}
-                value={formData.ngo_objective || ""}
+        {/* ─── Card 2: Legal & Statutory Compliance ──────────────────────────── */}
+        <div className="bg-white dark:bg-gray-800 rounded-xl border border-gray-200/80 dark:border-gray-700 shadow-sm p-6 space-y-5">
+          <SectionHeader
+            title="Legal & Compliance"
+            icon="mgc_certificate_line"
+          />
+          <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-5">
+            {legalFields.map((field) => (
+              <FormField
+                key={field.key}
+                field={field}
+                value={formData[field.key] ?? ""}
                 onChange={handleChange}
-                placeholder="Enter NGO objective"
+                error={errors[field.key]}
               />
-              {errors.ngo_objective && (
-                <p className="mt-1 text-sm text-red-500">
-                  {errors.ngo_objective}
-                </p>
+            ))}
+          </div>
+        </div>
+
+        {/* ─── Card 3: Contact & Digital Presence ────────────────────────────── */}
+        <div className="bg-white dark:bg-gray-800 rounded-xl border border-gray-200/80 dark:border-gray-700 shadow-sm p-6 space-y-5">
+          <SectionHeader title="Contact & Digital Presence" icon="mgc_mail_line" />
+          <div className="grid md:grid-cols-2 lg:grid-cols-4 gap-5">
+            {contactFields.map((field) => (
+              <FormField
+                key={field.key}
+                field={field}
+                value={formData[field.key] ?? ""}
+                onChange={handleChange}
+                error={errors[field.key]}
+              />
+            ))}
+          </div>
+        </div>
+
+        {/* ─── Card 4: Registered Office Location ────────────────────────────── */}
+        <div className="bg-white dark:bg-gray-800 rounded-xl border border-gray-200/80 dark:border-gray-700 shadow-sm p-6 space-y-5">
+          <SectionHeader title="Location & Registered Address" icon="mgc_location_line" />
+          <div className="space-y-5">
+            <div>
+              <label className="block text-sm font-semibold text-gray-700 dark:text-gray-300 mb-1.5">
+                Full Street Address
+              </label>
+              <textarea
+                name="street"
+                className={`form-input w-full ${errors.street ? "border-red-500 focus:ring-red-500 focus:border-red-500" : ""}`}
+                rows={2}
+                value={formData.street || ""}
+                onChange={handleChange}
+                placeholder="Full street address..."
+              />
+              {errors.street && (
+                <p className="mt-1 text-xs text-red-500">{errors.street}</p>
               )}
             </div>
-          </div>
 
-          {/* Legal & Compliance */}
-          <div className="card p-6">
-            <SectionHeader
-              title="Legal & Compliance"
-              icon="mgc_certificate_line"
-            />
-            <div className="grid md:grid-cols-2 gap-4">
-              {legalFields.map((field) => (
-                <FormField
-                  key={field.key}
-                  field={field}
-                  value={formData[field.key] ?? ""}
-                  onChange={handleChange}
-                  error={errors[field.key]}
-                />
-              ))}
-            </div>
-          </div>
-
-          {/* Contact */}
-          <div className="card p-6">
-            <SectionHeader title="Contact" icon="mgc_mail_line" />
-            <div className="grid md:grid-cols-2 gap-4">
-              {contactFields.map((field) => (
-                <FormField
-                  key={field.key}
-                  field={field}
-                  value={formData[field.key] ?? ""}
-                  onChange={handleChange}
-                  error={errors[field.key]}
-                />
-              ))}
-            </div>
-          </div>
-
-          {/* Address */}
-          <div className="card p-6">
-            <SectionHeader title="Address" icon="mgc_location_line" />
-            <div className="grid md:grid-cols-2 gap-4">
-              <div className="md:col-span-2">
-                <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
-                  Address
-                </label>
-                <textarea
-                  name="street"
-                  className={`form-input ${errors.street ? "border-red-500 focus:ring-red-500 focus:border-red-500" : ""}`}
-                  rows={3}
-                  value={formData.street || ""}
-                  onChange={handleChange}
-                  placeholder="Enter full address"
-                />
-                {errors.street && (
-                  <p className="mt-1 text-sm text-red-500">{errors.street}</p>
-                )}
-              </div>
-
+            <div className="grid md:grid-cols-2 lg:grid-cols-5 gap-5">
               <div>
-                <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+                <label className="block text-sm font-semibold text-gray-700 dark:text-gray-300 mb-1.5">
                   State
                 </label>
                 <select
                   name="state_id"
-                  className={`form-input ${errors.state_id ? "border-red-500 focus:ring-red-500 focus:border-red-500" : ""}`}
+                  className={`form-input w-full ${errors.state_id ? "border-red-500 focus:ring-red-500 focus:border-red-500" : ""}`}
                   value={
                     formData.state_id != null ? String(formData.state_id) : ""
                   }
@@ -632,17 +607,17 @@ const OrganizationEdit = () => {
                   ))}
                 </select>
                 {errors.state_id && (
-                  <p className="mt-1 text-sm text-red-500">{errors.state_id}</p>
+                  <p className="mt-1 text-xs text-red-500">{errors.state_id}</p>
                 )}
               </div>
 
               <div>
-                <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+                <label className="block text-sm font-semibold text-gray-700 dark:text-gray-300 mb-1.5">
                   City
                 </label>
                 <select
                   name="city_id"
-                  className={`form-input ${errors.city_id ? "border-red-500 focus:ring-red-500 focus:border-red-500" : ""}`}
+                  className={`form-input w-full ${errors.city_id ? "border-red-500 focus:ring-red-500 focus:border-red-500" : ""}`}
                   value={
                     formData.city_id != null ? String(formData.city_id) : ""
                   }
@@ -656,36 +631,36 @@ const OrganizationEdit = () => {
                   ))}
                 </select>
                 {errors.city_id && (
-                  <p className="mt-1 text-sm text-red-500">{errors.city_id}</p>
+                  <p className="mt-1 text-xs text-red-500">{errors.city_id}</p>
                 )}
               </div>
 
               <div>
-                <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+                <label className="block text-sm font-semibold text-gray-700 dark:text-gray-300 mb-1.5">
                   Postal Code
                 </label>
                 <input
                   name="postal_code"
-                  className={`form-input ${errors.postal_code ? "border-red-500 focus:ring-red-500 focus:border-red-500" : ""}`}
+                  className={`form-input w-full ${errors.postal_code ? "border-red-500 focus:ring-red-500 focus:border-red-500" : ""}`}
                   value={formData.postal_code || ""}
                   onChange={handleChange}
-                  placeholder="6-digit postal code"
+                  placeholder="6-digit PIN code"
                   maxLength={6}
                 />
                 {errors.postal_code && (
-                  <p className="mt-1 text-sm text-red-500">
+                  <p className="mt-1 text-xs text-red-500">
                     {errors.postal_code}
                   </p>
                 )}
               </div>
 
               <div>
-                <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+                <label className="block text-sm font-semibold text-gray-700 dark:text-gray-300 mb-1.5">
                   Country
                 </label>
                 <input
                   name="country"
-                  className="form-input"
+                  className="form-input w-full"
                   value={formData.country || ""}
                   onChange={handleChange}
                   placeholder="Country"
@@ -693,12 +668,12 @@ const OrganizationEdit = () => {
               </div>
 
               <div>
-                <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+                <label className="block text-sm font-semibold text-gray-700 dark:text-gray-300 mb-1.5">
                   Address Type
                 </label>
                 <select
                   name="address_type"
-                  className="form-input"
+                  className="form-input w-full"
                   value={formData.address_type || "home"}
                   onChange={handleChange}
                 >
@@ -711,70 +686,65 @@ const OrganizationEdit = () => {
               </div>
             </div>
           </div>
+        </div>
 
-          {/* Main Branch */}
-          <div className="card p-6">
-            <SectionHeader title="Main Branch" icon="mgc_map_pin_line" />
-            <div>
-              <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
-                Main Branch
-              </label>
-              {mainBranch ? (
-                <div>
-                  <input
-                    type="text"
-                    readOnly
-                    className="form-input bg-gray-50 cursor-not-allowed"
-                    value={`${mainBranch.name} (Main)`}
-                  />
-                </div>
-              ) : (
-                <select name="branch_id" className="form-input" disabled>
-                  <option value="">No Main Branch</option>
-                </select>
-              )}
-            </div>
+        {/* ─── Card 5: Leadership & Key Persons ──────────────────────────────── */}
+        <div className="bg-white dark:bg-gray-800 rounded-xl border border-gray-200/80 dark:border-gray-700 shadow-sm p-6 space-y-5">
+          <SectionHeader title="Leadership & Governance" icon="mgc_user_star_line" />
+          <div className="grid md:grid-cols-2 lg:grid-cols-4 gap-5">
+            {keyPersonFields.map((field) => (
+              <FormField
+                key={field.key}
+                field={field}
+                value={formData[field.key] ?? ""}
+                onChange={handleChange}
+                error={errors[field.key]}
+              />
+            ))}
           </div>
 
-          {/* Key Persons */}
-          <div className="card p-6">
-            <SectionHeader title="Key Persons" icon="mgc_user_star_line" />
-            <div className="grid md:grid-cols-2 gap-4">
-              {keyPersonFields.map((field) => (
-                <FormField
-                  key={field.key}
-                  field={field}
-                  value={formData[field.key] ?? ""}
-                  onChange={handleChange}
-                  error={errors[field.key]}
-                />
-              ))}
-            </div>
-          </div>
-          {/* Action Buttons */}
-          <div className="lg:col-span-4">
-            {generalError && (
-              <div className="mb-4 rounded-md border border-red-300 bg-red-50 px-4 py-3 text-sm text-red-700">
-                {generalError}
-              </div>
+          <div className="pt-3 border-t border-gray-100 dark:border-gray-700">
+            <label className="block text-sm font-semibold text-gray-700 dark:text-gray-300 mb-1.5">
+              Primary Headquarters Branch
+            </label>
+            {mainBranch ? (
+              <input
+                type="text"
+                readOnly
+                className="form-input w-full bg-gray-50 dark:bg-gray-750 cursor-not-allowed"
+                value={`${mainBranch.name} (Main Branch)`}
+              />
+            ) : (
+              <select name="branch_id" className="form-input w-full" disabled>
+                <option value="">No Main Branch Configured</option>
+              </select>
             )}
-            <div className="flex justify-start gap-3">
-              <button
-                type="button"
-                onClick={handleSubmit}
-                disabled={loading}
-                className="inline-flex  w-28 justify-center items-center rounded-md border border-transparent bg-green-500 px-4 py-2 text-sm font-medium text-white shadow-sm hover:bg-green-600 disabled:opacity-60"
-              >
-                {loading ? "Saving..." : "Save"}
-              </button>
-              <button
-                type="button"
-                onClick={() => navigate("/apps/organization/detail")}
-                className="inline-flex  w-28 justify-center items-center rounded-md border border-transparent bg-gray-400 px-4 py-2 text-sm font-medium text-white shadow-sm hover:bg-gray-500"
-              >
-                Cancel
-              </button>
+          </div>
+        </div>
+
+        {/* ─── Action Buttons ────────────────────────────────────────────────── */}
+        <div className="bg-white dark:bg-gray-800 rounded-xl border border-gray-200/80 dark:border-gray-700 shadow-sm p-6">
+          {generalError && (
+            <div className="mb-4 rounded-xl border border-red-200 bg-red-50 dark:bg-red-950/40 p-4 text-sm text-red-700 dark:text-red-300">
+              {generalError}
             </div>
+          )}
+          <div className="flex items-center justify-end gap-3">
+            <button
+              type="button"
+              onClick={() => navigate("/apps/organization/detail")}
+              className="px-6 py-2.5 rounded-xl border border-gray-300 dark:border-gray-600 text-sm font-semibold text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-gray-700 transition shadow-2xs"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              onClick={handleSubmit}
+              disabled={loading}
+              className="px-8 py-2.5 rounded-xl text-sm font-semibold text-white bg-primary hover:bg-primary/90 transition shadow-sm disabled:opacity-60"
+            >
+              {loading ? "Saving Changes..." : "Save Changes"}
+            </button>
           </div>
         </div>
       </div>

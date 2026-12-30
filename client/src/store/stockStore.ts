@@ -29,6 +29,7 @@ export const useStockStore = create<StockStore>((set) => ({
   items: [],
   paginatedItems: [],
   itemsTotal: 0,
+  itemsTotalStockQty: 0,
   stockIn: [],
   stockInTotal: 0,
   stockOut: [],
@@ -79,6 +80,7 @@ export const useStockStore = create<StockStore>((set) => ({
       set({
         paginatedItems: response.data.data || [],
         itemsTotal: response.data.total || 0,
+        itemsTotalStockQty: response.data.totalStockQty !== undefined ? response.data.totalStockQty : 0,
         loading: false,
       });
     } catch (error) {

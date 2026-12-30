@@ -2,21 +2,25 @@ import { Request, Response } from "express";
 import pool from "@src/db/db";
 import { PoolClient } from "pg";
 import HttpStatusCodes from "@src/common/constants/HttpStatusCodes";
+import { getActiveOrganizationId } from "@src/common/util/tenantHelper";
 import pino from "pino";
 
 const logger = pino();
 
 const getAllVolunteerMaster = async (
-  _req: Request,
+  req: Request,
   res: Response,
 ): Promise<void> => {
   let connection: PoolClient | undefined;
   try {
     connection = await pool.connect();
+    const orgId = getActiveOrganizationId(req);
     const result = await connection.query(
-      `SELECT * FROM public.fn_get_all_volunteer_masters()`,
+      `SELECT * FROM public.fn_get_all_volunteer_master($1)`,
+      [orgId],
     );
-    res.status(HttpStatusCodes.OK).json({ success: true, data: result.rows });
+    const rows = result.rows;
+    res.status(HttpStatusCodes.OK).json({ success: true, data: rows });
   } catch (error) {
     logger.error({ error }, "Error fetching volunteer master");
     res
@@ -31,14 +35,16 @@ const addVolunteerMaster = async (req: Request, res: Response): Promise<void> =>
   let connection: PoolClient | undefined;
   try {
     const { master_type, name, is_active } = req.body;
+    const orgId = getActiveOrganizationId(req);
     connection = await pool.connect();
     const result = await connection.query(
-      `SELECT public.fn_add_volunteer_master($1,$2,$3) AS id`,
-      [master_type, name, is_active !== undefined ? is_active : true],
+      `SELECT public.fn_add_volunteer_master($1::varchar, $2::varchar, $3::boolean, $4::bigint) AS id`,
+      [master_type, name, is_active !== undefined ? is_active : true, orgId],
     );
+    const newId = result.rows[0]?.id;
     res.status(HttpStatusCodes.OK).json({
       success: true,
-      data: { id: result.rows[0]?.id },
+      data: { id: newId },
       message: "Added successfully",
     });
   } catch (error) {
@@ -60,8 +66,8 @@ const updateVolunteerMaster = async (
     const { id, master_type, name, is_active } = req.body;
     connection = await pool.connect();
     await connection.query(
-      `SELECT public.fn_update_volunteer_master($1,$2,$3,$4)`,
-      [id, master_type, name, is_active !== undefined ? is_active : true],
+      `SELECT public.fn_update_volunteer_master($1::integer, $2::varchar, $3::varchar, $4::boolean)`,
+      [Number(id), master_type, name, is_active !== undefined ? is_active : true],
     );
     res
       .status(HttpStatusCodes.OK)
@@ -83,8 +89,8 @@ const deleteVolunteerMaster = async (
   let connection: PoolClient | undefined;
   try {
     connection = await pool.connect();
-    await connection.query(`SELECT public.fn_delete_volunteer_master($1)`, [
-      req.params.id,
+    await connection.query(`SELECT public.fn_delete_volunteer_master($1::integer)`, [
+      Number(req.params.id),
     ]);
     res
       .status(HttpStatusCodes.OK)
@@ -107,11 +113,13 @@ const getVolunteerMasterValues = async (
   try {
     const type = req.params.parentId; // Using parentId param mapping for now to not break route
     connection = await pool.connect();
+    const orgId = getActiveOrganizationId(req);
     const result = await connection.query(
-      `SELECT * FROM public.fn_get_volunteer_masters_by_type($1)`,
-      [type],
+      `SELECT * FROM public.fn_get_volunteer_master_values_scoped($1, $2)`,
+      [type, orgId],
     );
-    res.status(HttpStatusCodes.OK).json({ success: true, data: result.rows });
+    const rows = result.rows;
+    res.status(HttpStatusCodes.OK).json({ success: true, data: rows });
   } catch (error) {
     logger.error({ error }, "Error fetching volunteer master values");
     res

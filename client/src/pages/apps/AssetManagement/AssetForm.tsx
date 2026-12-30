@@ -254,10 +254,11 @@ const AssetForm = () => {
         }
 
         // Add receipt
+        const isSelfEntry = mode === "new" || receiptForm.source === "Self_Entry";
         const success = await addAssetIn({
           item_id: Number(itemIdToUse),
           qty: Number(receiptForm.qty),
-          unit_cost: mode === "new" ? 0 : (Number(receiptForm.unit_cost) || 0),
+          unit_cost: isSelfEntry ? 0 : (Number(receiptForm.unit_cost) || 0),
           source: mode === "new" ? "Self_Entry" : receiptForm.source,
           vendor_donor_name: mode === "new" ? "Opening Balance" : receiptForm.vendor_donor_name,
           invoice_no: mode === "new" ? "" : receiptForm.invoice_no,
@@ -639,6 +640,55 @@ const AssetForm = () => {
                   Received Details
                 </h3>
                 <div className="grid md:grid-cols-2 grid-cols-1 gap-4">
+                  {!isEditMode && mode === "existing" && (
+                    <div>
+                      <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">
+                        Source Type
+                      </label>
+                      <select
+                        className="form-select w-full text-sm"
+                        value={receiptForm.source}
+                        onChange={(e) => {
+                          const newSource = e.target.value as "Purchase" | "Self_Entry";
+                          setReceiptForm((prev) => ({
+                            ...prev,
+                            source: newSource,
+                            unit_cost: newSource === "Self_Entry" ? "0" : (prev.unit_cost === "0" ? "" : prev.unit_cost),
+                          }));
+                        }}
+                      >
+                        <option value="Purchase">Purchase</option>
+                        <option value="Self_Entry">Self Entry</option>
+                      </select>
+                    </div>
+                  )}
+
+                  <div>
+                    <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">
+                      Received Date *
+                    </label>
+                    <input
+                      type="date"
+                      className={`form-input w-full text-sm ${
+                        errors.received_date ? "border-red-500" : ""
+                      }`}
+                      value={receiptForm.received_date}
+                      onChange={(e) => {
+                        setReceiptForm({
+                          ...receiptForm,
+                          received_date: e.target.value,
+                        });
+                        if (errors.received_date)
+                          setErrors((prev) => ({ ...prev, received_date: "" }));
+                      }}
+                    />
+                    {errors.received_date && (
+                      <p className="text-red-500 text-sm mt-1">
+                        {errors.received_date}
+                      </p>
+                    )}
+                  </div>
+
                   <div>
                     <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">
                       Quantity Received {!isEditMode && "*"}
@@ -669,54 +719,8 @@ const AssetForm = () => {
                       <p className="text-xs text-slate-400 mt-1">Unit: <strong>{selectedAssetItem?.unit || itemForm.unit}</strong> · Leave blank to keep current quantity</p>
                     )}
                   </div>
-
-                  <div>
-                    <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">
-                      Received Date *
-                    </label>
-                    <input
-                      type="date"
-                      className={`form-input w-full text-sm ${
-                        errors.received_date ? "border-red-500" : ""
-                      }`}
-                      value={receiptForm.received_date}
-                      onChange={(e) => {
-                        setReceiptForm({
-                          ...receiptForm,
-                          received_date: e.target.value,
-                        });
-                        if (errors.received_date)
-                          setErrors((prev) => ({ ...prev, received_date: "" }));
-                      }}
-                    />
-                    {errors.received_date && (
-                      <p className="text-red-500 text-sm mt-1">
-                        {errors.received_date}
-                      </p>
-                    )}
-                  </div>
                   {((!isEditMode && mode === "existing") || isEditMode) && (
                     <>
-                      {!isEditMode && (
-                        <div>
-                          <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">
-                            Source Type
-                          </label>
-                          <select
-                            className="form-select w-full text-sm"
-                            value={receiptForm.source}
-                            onChange={(e) =>
-                              setReceiptForm({
-                                ...receiptForm,
-                                source: e.target.value as "Purchase" | "Self_Entry",
-                              })
-                            }
-                          >
-                            <option value="Purchase">Purchase</option>
-                            <option value="Self_Entry">Self Entry</option>
-                          </select>
-                        </div>
-                      )}
                       {!isEditMode && (
                         <div>
                           <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">
@@ -733,7 +737,7 @@ const AssetForm = () => {
                           />
                         </div>
                       )}
-                      {!isEditMode && (
+                      {!isEditMode && receiptForm.source !== "Self_Entry" && (
                         <div>
                           <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">
                             Unit Cost (₹)

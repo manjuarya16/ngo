@@ -1,18 +1,18 @@
 {
   "compilerOptions": {
     "rootDir": "./src",
-    "module": "commonjs",
-    "moduleResolution": "node",
-    "target": "es2020",
+    "module": "commonjs", //add for use @src
+    "moduleResolution": "node", //add for use @src
+    "target": "esnext",
+    "baseUrl": ".", //add
     "paths": {
-      "@src/*": [
-        "src/*",
-        "dist/*"
-      ]
+      "@src/*": ["src/*", "dist/*"]
     }, //add for use @src
     "ignoreDeprecations": "6.0", //add for Do not show deprecation warnings introduced in TypeScript 6.0
     "esModuleInterop": true,
     "allowSyntheticDefaultImports": true,
+    "allowImportingTsExtensions": true,
+    "rewriteRelativeImportExtensions": true,
     "types": [
       "node"
     ],
@@ -21,11 +21,17 @@
     ],
     "sourceMap": false,
     "declaration": false,
+    "declarationMap": false,
     "noEmit": false,
     "outDir": "./dist",
     "noUncheckedIndexedAccess": true,
     "exactOptionalPropertyTypes": true,
     "strict": true,
+    "jsx": "react-jsx",
+    "verbatimModuleSyntax": false, //add for use @src
+    "isolatedModules": true,
+    "noUncheckedSideEffectImports": true,
+    "moduleDetection": "force",
     "skipLibCheck": true
   },
   "include": [

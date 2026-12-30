@@ -90,6 +90,18 @@ export const getPrimaryDonationSnapshot = (formData: Donation) => {
     is_fcra_donation: useListRow
       ? firstDonation.is_fcra_donation || "No"
       : formData.is_fcra_donation || "No",
+    is_project_specific: useListRow
+      ? Boolean(firstDonation.is_project_specific)
+      : Boolean(formData.is_project_specific),
+    restricted_project_id: useListRow
+      ? firstDonation.restricted_project_id || ""
+      : formData.restricted_project_id || "",
+    restricted_project_name: useListRow
+      ? firstDonation.restricted_project_name || firstDonation.project_linked || ""
+      : formData.restricted_project_name || formData.project_linked || "",
+    project_linked: useListRow
+      ? firstDonation.project_linked || firstDonation.restricted_project_name || ""
+      : formData.project_linked || formData.restricted_project_name || "",
     notes: useListRow ? firstPayment.remarks || "" : formData.notes || "",
   };
 };

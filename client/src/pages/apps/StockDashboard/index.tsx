@@ -36,6 +36,9 @@ const StockDashboard = () => {
   const [inKindDistributionSeries, setInKindDistributionSeries] = useState<number[]>([]);
   const [monetaryDistributionSeries, setMonetaryDistributionSeries] = useState<number[]>([]);
 
+  const [stockBalanceSeries, setStockBalanceSeries] = useState<number[]>([]);
+  const [fundBalanceSeries, setFundBalanceSeries] = useState<number[]>([]);
+
   const [categoryValuationLabels, setCategoryValuationLabels] = useState<string[]>([]);
   const [categoryValuationSeries, setCategoryValuationSeries] = useState<number[]>([]);
 
@@ -59,11 +62,16 @@ const StockDashboard = () => {
           setExpenseSeries(d.monthlyTrend.map((t: any) => parseFloat(t.expense || 0)));
           setInKindDistributionSeries(d.monthlyTrend.map((t: any) => parseFloat(t.in_kind_distribution || t.stock_out || 0)));
           setMonetaryDistributionSeries(d.monthlyTrend.map((t: any) => parseFloat(t.monetary_distribution || 0)));
+          setStockBalanceSeries(d.monthlyTrend.map((t: any) => parseFloat(t.stock_balance !== undefined ? t.stock_balance : (t.stock_in || 0))));
+          setFundBalanceSeries(d.monthlyTrend.map((t: any) => parseFloat(t.fund_balance !== undefined ? t.fund_balance : (t.income || 0))));
         }
 
-        if (d.categoryValuation && Array.isArray(d.categoryValuation)) {
+        if (d.categoryValuation && Array.isArray(d.categoryValuation) && d.categoryValuation.length > 0) {
           setCategoryValuationLabels(d.categoryValuation.map((c: any) => c.category));
           setCategoryValuationSeries(d.categoryValuation.map((c: any) => parseFloat(c.category_value)));
+        } else {
+          setCategoryValuationLabels([]);
+          setCategoryValuationSeries([]);
         }
       }
     } catch (error) {
@@ -90,8 +98,14 @@ const StockDashboard = () => {
     xaxis: { categories: trendCategories, labels: { style: { fontSize: "10px", colors: "#9ca3af" } }, axisBorder: { show: false }, axisTicks: { show: false } },
     yaxis: { labels: { style: { fontSize: "10px", colors: "#9ca3af" } } },
     colors: ["#34c38f", "#f46a6a"], // Green and Red theme
-    legend: { position: "bottom", horizontalAlign: 'center', markers: { size: 4 }, fontSize: '11px' },
-    grid: { borderColor: "#f3f4f6", strokeDashArray: 3 }
+    legend: { position: "bottom", horizontalAlign: 'center', markers: { radius: 0 }, fontSize: '11px' },
+    grid: { borderColor: "#f3f4f6", strokeDashArray: 3 },
+    noData: {
+      text: "No stock movement data",
+      align: "center",
+      verticalAlign: "middle",
+      style: { color: "#9ca3af", fontSize: "11px" }
+    }
   };
   const stockInOutSeries = [
     { name: "Stock In", data: stockInSeries },
@@ -101,21 +115,22 @@ const StockDashboard = () => {
   // 2. Category-Wise Inventory Quantity (Donut)
   const categoryDonutOptions: ApexOptions = {
     chart: { type: "donut", fontFamily: 'inherit' },
-    labels: categoryValuationLabels.length > 0 ? categoryValuationLabels : ["No Data"],
+    labels: categoryValuationLabels.length > 0 ? categoryValuationLabels : ["No Stock Items"],
     colors: ["#556ee6", "#34c38f", "#f1b44c", "#f46a6a", "#50a5f1", "#343a40"],
-    legend: { position: "bottom", fontSize: "9px", markers: { size: 4 } },
+    legend: { position: "bottom", fontSize: "9px", markers: { radius: 0 } },
     dataLabels: { enabled: false },
     stroke: { width: 4, colors: ['#fff'] },
     plotOptions: { pie: { donut: { size: '65%' } } },
-    tooltip: { y: { formatter: (value: number) => `${value.toLocaleString()} units` } }
+    tooltip: { y: { formatter: (value: number) => `${value.toLocaleString()} units` } },
+    noData: {
+      text: "No physical stock in catalogue",
+      align: "center",
+      verticalAlign: "middle",
+      style: { color: "#9ca3af", fontSize: "11px" }
+    }
   };
 
-  // 3. Total Stock Quantity Trend (running quantity balance from real stock in/out data)
-  const runningStockQuantity = stockInSeries.reduce((acc: number[], qty: number, i: number) => {
-    const net = qty - (stockOutSeries[i] || 0);
-    acc.push((acc[i - 1] || 0) + net);
-    return acc;
-  }, []);
+  // 3. Total Stock Quantity Trend (Running physical balance from backend)
   const stockValueTrendOptions: ApexOptions = {
     chart: { type: "line", toolbar: { show: false }, fontFamily: 'inherit', sparkline: { enabled: false } },
     dataLabels: { enabled: false },
@@ -127,9 +142,15 @@ const StockDashboard = () => {
     colors: ["#f1b44c"],
     grid: { borderColor: "#f3f4f6", strokeDashArray: 3 },
     legend: { show: false },
-    tooltip: { y: { formatter: (value: number) => `${value.toLocaleString()} units` } }
+    tooltip: { y: { formatter: (value: number) => `${value.toLocaleString()} units` } },
+    noData: {
+      text: "No stock trend data",
+      align: "center",
+      verticalAlign: "middle",
+      style: { color: "#9ca3af", fontSize: "11px" }
+    }
   };
-  const stockValueTrendSeries = [{ name: "Stock Qty", data: runningStockQuantity }];
+  const stockValueTrendSeries = [{ name: "Stock Qty", data: stockBalanceSeries }];
 
   // 4. In-kind distribution trend (quantity-based)
   const inKindDistributionTrendOptions: ApexOptions = {
@@ -141,7 +162,13 @@ const StockDashboard = () => {
     colors: ["#34c38f"],
     grid: { borderColor: "#f3f4f6", strokeDashArray: 3 },
     legend: { show: false },
-    tooltip: { y: { formatter: (value: number) => `${value.toLocaleString()} units` } }
+    tooltip: { y: { formatter: (value: number) => `${value.toLocaleString()} units` } },
+    noData: {
+      text: "No in-kind distributions",
+      align: "center",
+      verticalAlign: "middle",
+      style: { color: "#9ca3af", fontSize: "11px" }
+    }
   };
   const inKindDistributionTrendSeries = [{ name: "In-Kind Distribution", data: inKindDistributionSeries }];
 
@@ -151,56 +178,98 @@ const StockDashboard = () => {
     plotOptions: { bar: { columnWidth: "60%", borderRadius: 0 } },
     dataLabels: { enabled: false },
     xaxis: { categories: trendCategories, labels: { style: { fontSize: "10px", colors: "#9ca3af" } }, axisBorder: { show: false }, axisTicks: { show: false } },
-    yaxis: { labels: { style: { fontSize: "10px", colors: "#9ca3af" }, formatter: (value) => `₹${value.toLocaleString()}` } },
+    yaxis: { 
+      labels: { 
+        style: { fontSize: "10px", colors: "#9ca3af" }, 
+        formatter: (value) => Math.abs(value) >= 1000 ? "₹" + (value / 1000).toLocaleString("en-IN", { maximumFractionDigits: 1 }) + "k" : "₹" + value.toLocaleString("en-IN")
+      } 
+    },
     colors: ["#556ee6"],
     grid: { borderColor: "#f3f4f6", strokeDashArray: 3 },
     legend: { show: false },
-    tooltip: { shared: true, intersect: false, followCursor: true, y: { formatter: (value: number) => `₹${value.toLocaleString()}` } },
-    states: { hover: { filter: { type: 'none' } } }
+    tooltip: { shared: true, intersect: false, followCursor: true, y: { formatter: (value: number) => `₹${value.toLocaleString("en-IN")}` } },
+    states: { hover: { filter: { type: 'none' } } },
+    noData: {
+      text: "No monetary distributions",
+      align: "center",
+      verticalAlign: "middle",
+      style: { color: "#9ca3af", fontSize: "11px" }
+    }
   };
   const fundAmountTrendSeries = [{ name: "Fund Amount", data: monetaryDistributionSeries }];
 
-  // 5. Consumable vs Non-Consumable (Donut)
+  // 6. Consumable vs Non-Consumable (Donut)
+  const totalPhysicalItems = (data?.consumableCount || 0) + (data?.nonConsumableCount || 0);
+  const consumableDonutSeries = totalPhysicalItems > 0
+    ? [data?.consumableCount || 0, data?.nonConsumableCount || 0]
+    : [];
+  const consumableDonutLabels = totalPhysicalItems > 0
+    ? ["Consumable", "Non-Consumable"]
+    : ["No Data"];
   const consumableDonutOptions: ApexOptions = {
     chart: { type: "donut", fontFamily: 'inherit' },
-    labels: ["Consumable", "Non-Consumable"],
+    labels: consumableDonutLabels,
     colors: ["#34c38f", "#f1b44c"],
-    legend: { position: "bottom", fontSize: "10px", markers: { size: 4 } },
+    legend: { position: "bottom", fontSize: "10px", markers: { radius: 0 } },
     dataLabels: { enabled: false },
     stroke: { width: 4, colors: ['#fff'] },
-    plotOptions: { pie: { donut: { size: '65%' } } }
+    plotOptions: { pie: { donut: { size: '65%' } } },
+    noData: {
+      text: "No items in catalogue",
+      align: "center",
+      verticalAlign: "middle",
+      style: { color: "#9ca3af", fontSize: "11px" }
+    }
   };
-  const consumableDonutSeries = [data?.consumableCount || 0, data?.nonConsumableCount || 0];
 
-  // 6. Fund Balance Trend (Area)
-  let currentBalance = data?.fundSummary?.opening_balance || 0;
-  const fundBalanceTrend = incomeSeries.map((inc, i) => {
-    currentBalance += (inc - expenseSeries[i]);
-    return currentBalance;
-  });
+  // 7. Fund Balance Trend (Area)
   const fundBalanceTrendOptions: ApexOptions = {
     chart: { type: "area", toolbar: { show: false }, fontFamily: 'inherit' },
     dataLabels: { enabled: false },
     stroke: { curve: "smooth", width: 2 },
     fill: { type: "gradient", gradient: { shadeIntensity: 1, opacityFrom: 0.4, opacityTo: 0.05, stops: [0, 100] } },
     xaxis: { categories: trendCategories, labels: { style: { fontSize: "10px", colors: "#9ca3af" } }, axisBorder: { show: false }, axisTicks: { show: false } },
-    yaxis: { labels: { style: { fontSize: "10px", colors: "#9ca3af" }, formatter: (value) => "₹" + (value / 1000).toFixed(0) + "k" } },
+    yaxis: { 
+      labels: { 
+        style: { fontSize: "10px", colors: "#9ca3af" }, 
+        formatter: (value) => Math.abs(value) >= 1000 ? "₹" + (value / 1000).toLocaleString("en-IN", { maximumFractionDigits: 1 }) + "k" : "₹" + value.toLocaleString("en-IN")
+      } 
+    },
     colors: ["#556ee6"], // Primary Blue Theme
     grid: { borderColor: "#f3f4f6", strokeDashArray: 3 },
-    legend: { show: false }
+    legend: { show: false },
+    tooltip: { y: { formatter: (value: number) => `₹${value.toLocaleString("en-IN")}` } },
+    noData: {
+      text: "No fund balance history",
+      align: "center",
+      verticalAlign: "middle",
+      style: { color: "#9ca3af", fontSize: "11px" }
+    }
   };
-  const fundBalanceTrendSeries = [{ name: "Balance", data: fundBalanceTrend }];
+  const fundBalanceTrendSeries = [{ name: "Balance", data: fundBalanceSeries }];
 
-  // 7. Income vs Expense (Bar)
+  // 8. Income vs Expense (Bar)
   const incomeExpenseOptions: ApexOptions = {
     chart: { type: "bar", toolbar: { show: false }, fontFamily: 'inherit' },
     plotOptions: { bar: { columnWidth: "60%", borderRadius: 0 } },
     dataLabels: { enabled: false },
     xaxis: { categories: trendCategories, labels: { style: { fontSize: "10px", colors: "#9ca3af" } }, axisBorder: { show: false }, axisTicks: { show: false } },
-    yaxis: { labels: { style: { fontSize: "10px", colors: "#9ca3af" }, formatter: (value) => "₹" + (value / 1000).toFixed(0) + "k" } },
+    yaxis: { 
+      labels: { 
+        style: { fontSize: "10px", colors: "#9ca3af" }, 
+        formatter: (value) => Math.abs(value) >= 1000 ? "₹" + (value / 1000).toLocaleString("en-IN", { maximumFractionDigits: 1 }) + "k" : "₹" + value.toLocaleString("en-IN")
+      } 
+    },
     colors: ["#34c38f", "#f46a6a"], // Green and Red Theme
-    legend: { position: "bottom", horizontalAlign: 'center', markers: { size: 4 }, fontSize: '11px' },
-    grid: { borderColor: "#f3f4f6", strokeDashArray: 3 }
+    legend: { position: "bottom", horizontalAlign: 'center', markers: { radius: 0 }, fontSize: '11px' },
+    grid: { borderColor: "#f3f4f6", strokeDashArray: 3 },
+    tooltip: { y: { formatter: (value: number) => `₹${value.toLocaleString("en-IN")}` } },
+    noData: {
+      text: "No income or expense data",
+      align: "center",
+      verticalAlign: "middle",
+      style: { color: "#9ca3af", fontSize: "11px" }
+    }
   };
   const incomeExpenseSeries = [
     { name: "Income", data: incomeSeries },
@@ -298,34 +367,36 @@ const StockDashboard = () => {
 
           <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-3 gap-4 mb-6">
             <DashboardCard
+              title="TOTAL FUND BALANCE"
+              value={`₹${(data?.fundSummary?.total_fund_balance || 0).toLocaleString("en-IN")}`}
+              subtitle={`Received: ₹${(data?.fundSummary?.total_received_all_time || 0).toLocaleString("en-IN")} | Spent: ₹${(data?.fundSummary?.total_spent_all_time || 0).toLocaleString("en-IN")}`}
+              active={true}
+              subtitleColor="text-blue-600 dark:text-blue-400"
+            />
+            <DashboardCard
               title="OPENING BALANCE"
-              value={`₹${(data?.fundSummary?.opening_balance || 0).toLocaleString()}`}
-              subtitle="01 Jul 2026"
+              value={`₹${(data?.fundSummary?.opening_balance || 0).toLocaleString("en-IN")}`}
+              subtitle="Before this month"
             />
             <DashboardCard
               title="INCOME (THIS MONTH)"
-              value={`₹${(data?.fundSummary?.income_this_month || 0).toLocaleString()}`}
+              value={`₹${(data?.fundSummary?.income_this_month || 0).toLocaleString("en-IN")}`}
               subtitle="Donations, CSR, grants"
             />
             <DashboardCard
               title="EXPENSES (THIS MONTH)"
-              value={`₹${(data?.fundSummary?.expense_this_month || 0).toLocaleString()}`}
+              value={`₹${(data?.fundSummary?.expense_this_month || 0).toLocaleString("en-IN")}`}
               subtitle="Purchases, ops, travel"
               subtitleColor="text-red-500"
             />
             <DashboardCard
-              title="CLOSING BALANCE"
-              value={`₹${((data?.fundSummary?.opening_balance || 0) + (data?.fundSummary?.income_this_month || 0) - (data?.fundSummary?.expense_this_month || 0)).toLocaleString()}`}
-              subtitle="As of today"
-            />
-            <DashboardCard
               title="STOCK-LINKED SPEND"
-              value={`₹${(data?.fundSummary?.stock_linked_spend || 0).toLocaleString()}`}
+              value={`₹${(data?.fundSummary?.stock_linked_spend || 0).toLocaleString("en-IN")}`}
               subtitle="Purchases this month"
             />
             <DashboardCard
               title="DISTRIBUTION VALUE"
-              value={`₹${(data?.fundSummary?.distribution_value || 0).toLocaleString()}`}
+              value={`₹${(data?.fundSummary?.distribution_value || 0).toLocaleString("en-IN")}`}
               subtitle="Given out this month"
             />
           </div>

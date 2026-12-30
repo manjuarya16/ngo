@@ -10,6 +10,7 @@ import {
 import InKindItemModal from "./InKindItemModal";
 import {
   PAYMENT_MODES,
+  PAYMENT_STATUSES,
   YES_NO,
 } from "../constants";
 import type {
@@ -20,6 +21,7 @@ import useBranchStore from "@/store/branchStore";
 import { showErrorAlert } from "@/utils/swalAlert";
 import useUserStore from "@/store/userStore";
 import { validateDonationRow, validatePaymentFields } from "@/schemas/donationSchema";
+import { clearDonationTabFields } from "../../donationBusinessLogic";
 
 const DonationsPaymentsTab: React.FC<DonationFormProps> = (props) => {
   const [fieldErrors, setFieldErrors] = React.useState<Record<string, string>>({});
@@ -39,13 +41,13 @@ const DonationsPaymentsTab: React.FC<DonationFormProps> = (props) => {
     isMonetaryDonation,
     donationCategoryOptions,
     donationTypeOptions,
-    paymentStatusOptions,
     projectOptions,
     projectsLoading,
     dropdownsLoading,
     mergeOpts,
     addDonationRow,
     editingDonationIndex,
+    setEditingDonationIndex,
     statusColor,
     editDonationPaymentRow,
     removeDonationPaymentRow,
@@ -70,7 +72,6 @@ const DonationsPaymentsTab: React.FC<DonationFormProps> = (props) => {
 
   const { branches, getBranches } = useBranchStore();
   const { users, fetchUsers } = useUserStore();
-  const hasSavedDonationRows = (formData.donations || []).length > 0;
 
   useEffect(() => {
     if (!branches.length) getBranches();
@@ -177,6 +178,22 @@ const DonationsPaymentsTab: React.FC<DonationFormProps> = (props) => {
         payment: payments.find((p: any) => p.donation_no === donation.donation_number) || {},
       }));
 
+    // Project-specific consistency:
+    // If there are existing donation entries or in-kind items, enforce that all items
+    // in this donation follow the same project-specific mode.
+    const hasExistingRows = donations.length > 0 || items.length > 0;
+    const existingProjectRow = donations.find((d: any) => Boolean(d.is_project_specific));
+    const isDonationProjectSpecific = Boolean(
+      existingProjectRow ||
+        (donations.length > 0 && donations.every((d: any) => Boolean(d.is_project_specific))),
+    );
+    const otherRowsExist =
+      editingDonationIndex !== null
+        ? donations.filter((_: any, i: number) => i !== editingDonationIndex).length > 0 || items.length > 0
+        : hasExistingRows;
+
+    const isProjectSpecificDisabled = isView || otherRowsExist;
+
     return (
       <div className="space-y-5">
         <InKindItemModal
@@ -201,7 +218,7 @@ const DonationsPaymentsTab: React.FC<DonationFormProps> = (props) => {
             {
               label: "Donation No",
               value: formData.receipt_no || "Auto",
-              icon: "mgc_receipt_line",
+              icon: "mgc_bill_line",
             },
             {
               label: "Category",
@@ -245,22 +262,20 @@ const DonationsPaymentsTab: React.FC<DonationFormProps> = (props) => {
                 const val = e.target.value;
                 setFormData((prev: any) => ({
                   ...prev,
-                  anonymous_donor: val
+                  anonymous_donor: val,
                 }));
                 if (val === "Yes") {
-                  // Find the seeded anonymous donor
                   const anonDonor = (donors || []).find((d: any) => d.donor_name === "Anonymous Donor");
                   if (anonDonor) {
                     handleDonorSelect({
-                      target: { value: String(anonDonor.id) }
+                      target: { value: String(anonDonor.id) },
                     } as any);
                   }
                 } else {
-                  // Reset if it was set to Anonymous
                   const anonDonor = (donors || []).find((d: any) => d.donor_name === "Anonymous Donor");
                   if (anonDonor && String(donorId) === String(anonDonor.id)) {
                     handleDonorSelect({
-                      target: { value: "" }
+                      target: { value: "" },
                     } as any);
                   }
                 }
@@ -277,7 +292,12 @@ const DonationsPaymentsTab: React.FC<DonationFormProps> = (props) => {
               name="donor"
               value={donorId || ""}
               onChange={handleDonorSelect}
-              disabled={isView || loading || window.location.pathname.includes("/edit/") || formData.anonymous_donor === "Yes"}
+              disabled={
+                isView ||
+                loading ||
+                window.location.pathname.includes("/edit/") ||
+                formData.anonymous_donor === "Yes"
+              }
               className="form-select w-full text-sm"
             >
               <option value="">Select a donor</option>
@@ -332,9 +352,42 @@ const DonationsPaymentsTab: React.FC<DonationFormProps> = (props) => {
           );
         })()}
 
-        <SectionCard title="Record New Donation">
+        {/* Dynamic Donation Form Box */}
+        <div className="rounded-lg border border-gray-200 bg-gray-50/50 p-4 dark:border-gray-700 dark:bg-gray-800/30">
+          <div className="mb-4 flex items-center justify-between">
+            <h6 className="text-sm font-semibold text-gray-900 dark:text-gray-100">
+              {editingDonationIndex !== null
+                ? "Edit Donation Entry"
+                : "Add Donation Entry"}
+            </h6>
+            <div className="flex items-center gap-2">
+              {editingDonationIndex !== null && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFormData(clearDonationTabFields(formData));
+                    setEditingDonationIndex(null);
+                  }}
+                  className="inline-flex items-center gap-1 rounded bg-gray-200 px-2.5 py-1 text-xs font-semibold text-gray-700 hover:bg-gray-300 dark:bg-gray-700 dark:text-gray-200"
+                >
+                  <i className="mgc_close_line text-sm" />
+                  Cancel Edit
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={handleAddDonationClick}
+                disabled={isView}
+                className="inline-flex items-center gap-1.5 rounded-md bg-blue-600 px-3 py-1.5 text-xs font-medium text-white shadow-sm hover:bg-blue-700 disabled:opacity-50"
+              >
+                <i className="mgc_add_line text-sm" />
+                {editingDonationIndex !== null ? "Update Entry" : "+ Save"}
+              </button>
+            </div>
+          </div>
+
           <div className="grid gap-4 md:grid-cols-3">
-            <Field label="Donation Number (auto)" error={errors.receipt_no}>
+            <Field label="Donation No / Receipt No" error={errors.receipt_no}>
               <Input
                 name="receipt_no"
                 value={formData.receipt_no}
@@ -364,7 +417,7 @@ const DonationsPaymentsTab: React.FC<DonationFormProps> = (props) => {
                 onChange={handleChange}
                 options={donationCategoryOptions}
                 placeholder="Select category"
-                disabled={isView || dropdownsLoading}
+                disabled={isView || dropdownsLoading || editingDonationIndex !== null}
               />
             </Field>
 
@@ -375,7 +428,7 @@ const DonationsPaymentsTab: React.FC<DonationFormProps> = (props) => {
                 onChange={handleChange}
                 options={donationTypeOptions}
                 placeholder="Select type"
-                disabled={isView || dropdownsLoading}
+                disabled={isView || dropdownsLoading || editingDonationIndex !== null}
               />
             </Field>
             <Field label="Purpose / Fund Designation" error={fe.purpose}>
@@ -398,13 +451,21 @@ const DonationsPaymentsTab: React.FC<DonationFormProps> = (props) => {
             </Field>
 
             <Field label="Is Project Specific">
-              <label className="inline-flex min-h-[38px] items-center gap-2 rounded-md border border-gray-200 px-3 text-sm text-gray-700 dark:border-gray-700 dark:text-gray-200">
+              <label
+                className={`inline-flex min-h-[38px] items-center gap-2 rounded-md border border-gray-200 px-3 text-sm text-gray-700 dark:border-gray-700 dark:text-gray-200 ${
+                  isProjectSpecificDisabled ? "opacity-75 cursor-not-allowed bg-gray-50 dark:bg-gray-800" : ""
+                }`}
+                title={
+                  otherRowsExist
+                    ? isDonationProjectSpecific
+                      ? "This donation is restricted to a project. All entries must be project-specific."
+                      : "This donation is general. All entries must be non-project-specific."
+                    : undefined
+                }
+              >
                 <input
                   type="checkbox"
-                  checked={Boolean(
-                    formData.is_project_specific ||
-                      formData.restricted_project_id,
-                  )}
+                  checked={Boolean(formData.is_project_specific)}
                   onChange={(e) => {
                     const checked = e.target.checked;
                     setFormData((prev: any) => ({
@@ -420,7 +481,7 @@ const DonationsPaymentsTab: React.FC<DonationFormProps> = (props) => {
                     }));
                     clearFieldError("restricted_project_id");
                   }}
-                  disabled={isView || hasSavedDonationRows}
+                  disabled={isProjectSpecificDisabled}
                   className="form-checkbox rounded border-gray-300 text-blue-600"
                 />
                 <span>Restrict to project</span>
@@ -450,7 +511,7 @@ const DonationsPaymentsTab: React.FC<DonationFormProps> = (props) => {
                     }));
                     clearFieldError("restricted_project_id");
                   }}
-                  disabled={isView || projectsLoading || hasSavedDonationRows}
+                  disabled={isView || projectsLoading || (otherRowsExist && isDonationProjectSpecific)}
                   className="form-select w-full text-sm"
                 >
                   <option value="">Select project</option>
@@ -476,7 +537,7 @@ const DonationsPaymentsTab: React.FC<DonationFormProps> = (props) => {
                     clearFieldError("payment_status");
                     handleChange(e);
                   }}
-                  options={paymentStatusOptions}
+                  options={PAYMENT_STATUSES}
                   placeholder="Select status"
                   disabled={isView}
                 />
@@ -831,7 +892,7 @@ const DonationsPaymentsTab: React.FC<DonationFormProps> = (props) => {
           )}
 
           {!isView && (
-            <div className="mt-4 flex justify-start">
+            <div className="mt-4 flex items-center gap-3">
               <button
                 type="button"
                 onClick={handleAddDonationClick}
@@ -846,9 +907,22 @@ const DonationsPaymentsTab: React.FC<DonationFormProps> = (props) => {
                 />{" "}
                 {editingDonationIndex === null ? "Save" : "Update Row"}
               </button>
+              {editingDonationIndex !== null && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    props.setEditingDonationIndex(null);
+                    setFormData((prev: any) => clearDonationTabFields(prev));
+                    setFieldErrors({});
+                  }}
+                  className="inline-flex items-center gap-2 rounded-md bg-gray-200 px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-300 dark:bg-gray-700 dark:text-gray-300"
+                >
+                  Cancel
+                </button>
+              )}
             </div>
           )}
-        </SectionCard>
+        </div>
 
         <SectionCard title="In-Kind Item Listing">
           <div className="overflow-x-auto">

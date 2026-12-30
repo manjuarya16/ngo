@@ -1,46 +1,18 @@
 import { z } from "zod";
 
-const optionalPositiveInt = z.preprocess((val) => {
-  if (
-    val === "" ||
-    val === null ||
-    val === undefined ||
-    val === 0 ||
-    val === "0" ||
-    (typeof val === "number" && isNaN(val))
-  ) {
-    return null;
-  }
-  const n = Number(val);
-  return Number.isFinite(n) && n > 0 ? n : null;
-}, z.number().int().positive().nullable().optional());
-
-const optionalInt = z.preprocess((val) => {
-  if (
-    val === "" ||
-    val === null ||
-    val === undefined ||
-    (typeof val === "number" && isNaN(val))
-  ) {
-    return null;
-  }
-  const n = Number(val);
-  return Number.isFinite(n) ? n : null;
-}, z.number().int().nullable().optional());
-
 export const volunteerSaveSchema = z.object({
   id: z.coerce.number().int().positive().optional(), // present on update, absent on create
   volunteer_code: z.string().max(30).nullable().optional(),
-  user_id: optionalPositiveInt,
+  user_id: z.coerce.number().int().positive().nullable().optional(),
 
   // User account fields used when registering a new volunteer
-  organization_id: optionalPositiveInt,
-  branch_id: optionalPositiveInt,
-  department_id: optionalPositiveInt,
-  role_id: optionalPositiveInt,
-  user_type_id: optionalPositiveInt,
-  password: z.string().min(6).nullable().optional(),
-  password_hash: z.string().min(6).nullable().optional(),
+  organization_id: z.coerce.number().int().positive().nullable().optional(),
+  branch_id: z.coerce.number().int().positive().nullable().optional(),
+  department_id: z.coerce.number().int().positive().nullable().optional(),
+  role_id: z.coerce.number().int().positive().nullable().optional(),
+  user_type_id: z.coerce.number().int().positive().nullable().optional(),
+  password: z.string().min(6).max(50).nullable().optional(),
+  password_hash: z.string().min(6).max(100).nullable().optional(),
   profile_img: z.string().nullable().optional(),
 
   // Basic identity
@@ -63,13 +35,13 @@ export const volunteerSaveSchema = z.object({
   mobile: z.string().min(10).max(15),
   email: z.string().email().max(150).nullable().optional(),
   whatsapp_number: z.string().max(15).nullable().optional(),
-  address_id: optionalPositiveInt,
+  address_id: z.coerce.number().int().positive().nullable().optional(),
   address: z.string().nullable().optional(),
   street: z.string().nullable().optional(),
   address_line1: z.string().nullable().optional(),
   address_line2: z.string().nullable().optional(),
-  state_id: optionalPositiveInt,
-  city_id: optionalPositiveInt,
+  state_id: z.coerce.number().int().positive().nullable().optional(),
+  city_id: z.coerce.number().int().positive().nullable().optional(),
   state: z.string().max(100).nullable().optional(),
   city: z.string().max(100).nullable().optional(),
   country: z.string().max(100).nullable().optional(),
@@ -78,7 +50,7 @@ export const volunteerSaveSchema = z.object({
   full_address: z.string().nullable().optional(),
   district: z.string().max(100).nullable().optional(),
   pincode: z.string().max(10).nullable().optional(),
-  travel_radius_km: optionalInt,
+  travel_radius_km: z.coerce.number().int().nullable().optional(),
 
   // Professional background
   occupation: z.string().max(100).nullable().optional(),
@@ -107,7 +79,7 @@ export const volunteerSaveSchema = z.object({
     .regex(/^\d{4}-\d{2}-\d{2}$/)
     .nullable()
     .optional(),
-  coordinator_user_id: optionalPositiveInt,
+  coordinator_user_id: z.coerce.number().int().positive().nullable().optional(),
   status: z
     .enum(["active", "inactive", "on_hold", "exited"])
     .nullable()
@@ -126,7 +98,7 @@ export const volunteerSaveSchema = z.object({
   // Availability
   available_days: z.string().max(30).nullable().optional(),
   preferred_shift: z.string().max(30).nullable().optional(),
-  max_hours_per_week: optionalInt,
+  max_hours_per_week: z.coerce.number().int().nullable().optional(),
   willing_to_travel_outstation: z.string().max(30).nullable().optional(),
   available_for_emergencies: z.string().max(30).nullable().optional(),
   can_work_remotely: z.string().max(20).nullable().optional(),
@@ -135,7 +107,7 @@ export const volunteerSaveSchema = z.object({
   // Preferences
   preferred_work_type: z.string().max(30).nullable().optional(),
   preferred_cause_area: z.string().max(150).nullable().optional(),
-  preferred_project_id: optionalPositiveInt,
+  preferred_project_id: z.coerce.number().int().nullable().optional(),
   motivation: z.string().nullable().optional(),
 
   // newly added fields
@@ -147,7 +119,7 @@ export const volunteerSaveSchema = z.object({
   religion: z.string().max(100).nullable().optional(),
   designation_year_of_study: z.string().max(100).nullable().optional(),
   has_own_vehicle: z.string().nullable().optional(),
-  years_of_experience: optionalInt,
+  years_of_experience: z.coerce.number().int().nullable().optional(),
   professional_licence_no: z.string().max(100).nullable().optional(),
   agreement_document: z.string().nullable().optional(),
   police_verification_file: z.string().nullable().optional(),
@@ -165,8 +137,8 @@ export const volunteerSaveSchema = z.object({
   software_digital_tools: z.string().max(255).nullable().optional(),
   any_professional_registration: z.string().max(255).nullable().optional(),
 
-  created_by: optionalPositiveInt,
-  updated_by: optionalPositiveInt,
+  created_by: z.coerce.number().int().nullable().optional(),
+  updated_by: z.coerce.number().int().nullable().optional(),
 });
 
 

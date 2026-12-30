@@ -4,19 +4,24 @@ import type { PoolClient } from "pg";
 
 import pool from "@src/db/db";
 import HttpStatusCodes from "@src/common/constants/HttpStatusCodes";
+import { getActiveOrganizationId } from "@src/common/util/tenantHelper";
 
 const logger = pino();
 
 export const getStockDashboardData = async (
-  _req: Request,
+  req: Request,
   res: Response,
 ): Promise<void> => {
   let connection: PoolClient | undefined;
 
   try {
     connection = await pool.connect();
+    const orgId = getActiveOrganizationId(req);
 
-    const dbRes = await connection.query(`SELECT * FROM public.fn_get_stock_dashboard_stats()`);
+    const dbRes = await connection.query(
+      `SELECT * FROM public.fn_get_stock_dashboard_stats($1::bigint)`,
+      [orgId]
+    );
     const stats = dbRes.rows[0].fn_get_stock_dashboard_stats;
 
     // Build the expected response format from the JSON payload
@@ -62,14 +67,15 @@ export const getStockReportData = async (
 
   try {
     const { type, fromDate, toDate, category, item, source, vendor, location, item_type, project, beneficiary } = req.query;
+    const orgId = getActiveOrganizationId(req);
 
     connection = await pool.connect();
 
     switch (type) {
       case 'stock-in': {
         const inRes = await connection.query(
-          `SELECT * FROM public.fn_get_stock_in_report($1, $2, $3, $4, $5, $6)`,
-          [fromDate || null, toDate || null, category ? String(category) : null, item ? String(item) : null, source ? String(source) : null, vendor ? String(vendor) : null]
+          `SELECT * FROM public.fn_get_stock_in_report($1, $2, $3, $4, $5, $6, $7)`,
+          [fromDate || null, toDate || null, category ? String(category) : null, item ? String(item) : null, source ? String(source) : null, vendor ? String(vendor) : null, orgId]
         );
         res.status(HttpStatusCodes.OK).json({ success: true, data: inRes.rows });
         break;
@@ -77,8 +83,8 @@ export const getStockReportData = async (
 
       case 'stock-out': {
         const outRes = await connection.query(
-          `SELECT * FROM public.fn_get_stock_out_report($1, $2, $3, $4, $5, $6)`,
-          [fromDate || null, toDate || null, category ? String(category) : null, item ? String(item) : null, project ? String(project) : null, beneficiary ? String(beneficiary) : null]
+          `SELECT * FROM public.fn_get_stock_out_report($1, $2, $3, $4, $5, $6, $7)`,
+          [fromDate || null, toDate || null, category ? String(category) : null, item ? String(item) : null, project ? String(project) : null, beneficiary ? String(beneficiary) : null, orgId]
         );
         res.status(HttpStatusCodes.OK).json({ success: true, data: outRes.rows });
         break;
@@ -90,8 +96,8 @@ export const getStockReportData = async (
         const pTo = toDate ? `${toDate} 23:59:59` : null;
 
         const ledgerRes = await connection.query(
-          `SELECT * FROM public.fn_get_stock_ledger_report($1, $2, $3, $4)`,
-          [pFrom, pTo, category ? String(category) : null, item ? String(item) : null]
+          `SELECT * FROM public.fn_get_stock_ledger_report($1, $2, $3, $4, $5)`,
+          [pFrom, pTo, category ? String(category) : null, item ? String(item) : null, orgId]
         );
         res.status(HttpStatusCodes.OK).json({ success: true, data: ledgerRes.rows });
         break;
@@ -99,8 +105,8 @@ export const getStockReportData = async (
         
       case 'inventory-valuation': {
         const valRes = await connection.query(
-          `SELECT * FROM public.fn_get_inventory_valuation_report($1, $2)`,
-          [category ? String(category) : null, item ? String(item) : null]
+          `SELECT * FROM public.fn_get_inventory_valuation_report($1, $2, $3)`,
+          [category ? String(category) : null, item ? String(item) : null, orgId]
         );
         res.status(HttpStatusCodes.OK).json({ success: true, data: valRes.rows });
         break;
@@ -108,8 +114,8 @@ export const getStockReportData = async (
 
       case 'consumable-report': {
         const conRes = await connection.query(
-          `SELECT * FROM public.fn_get_consumable_report($1, $2)`,
-          [category ? String(category) : null, item_type ? String(item_type) : null]
+          `SELECT * FROM public.fn_get_consumable_report($1, $2, $3)`,
+          [category ? String(category) : null, item_type ? String(item_type) : null, orgId]
         );
         res.status(HttpStatusCodes.OK).json({ success: true, data: conRes.rows });
         break;
@@ -117,8 +123,8 @@ export const getStockReportData = async (
 
       case 'online-transactions': {
         const onlineRes = await connection.query(
-          `SELECT * FROM public.fn_get_donations_report($1, $2, false)`,
-          [fromDate || null, toDate || null]
+          `SELECT * FROM public.fn_get_donations_report($1, $2, false, $3)`,
+          [fromDate || null, toDate || null, orgId]
         );
         res.status(HttpStatusCodes.OK).json({ success: true, data: onlineRes.rows });
         break;
@@ -126,8 +132,8 @@ export const getStockReportData = async (
 
       case 'cash-transactions': {
         const cashRes = await connection.query(
-          `SELECT * FROM public.fn_get_donations_report($1, $2, true)`,
-          [fromDate || null, toDate || null]
+          `SELECT * FROM public.fn_get_donations_report($1, $2, true, $3)`,
+          [fromDate || null, toDate || null, orgId]
         );
         res.status(HttpStatusCodes.OK).json({ success: true, data: cashRes.rows });
         break;

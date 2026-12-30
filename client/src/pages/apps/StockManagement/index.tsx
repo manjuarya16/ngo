@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { PageBreadcrumb, Preloader } from "../../../components";
+import { PageBreadcrumb, PaginationControls, Preloader } from "@/components";
 import { useStockStore } from "@/store/stockStore";
 import { useStockMasterStore } from "@/store/stockMasterStore";
 import { handleSuccessResponse, showConfirmDialog } from "@/utils/swalAlert";
@@ -29,101 +29,13 @@ function paginateRows<T>(
   };
 }
 
-const PaginationControls = ({
-  currentPage,
-  totalPages,
-  startIndex,
-  totalItems,
-  itemsPerPage = ITEMS_PER_PAGE,
-  onPageChange,
-}: {
-  currentPage: number;
-  totalPages: number;
-  startIndex: number;
-  totalItems: number;
-  itemsPerPage?: number;
-  onPageChange: (page: number) => void;
-}) => {
-  if (totalPages <= 1) return null;
-
-  const getPageNumbers = (current: number, total: number) => {
-    const delta = 1;
-    const range: number[] = [];
-    const result: (number | string)[] = [];
-    let l: number | undefined;
-    for (let i = 1; i <= total; i++) {
-      if (
-        i === 1 ||
-        i === total ||
-        (i >= current - delta && i <= current + delta)
-      )
-        range.push(i);
-    }
-    for (const i of range) {
-      if (l) {
-        if (i - l === 2) result.push(l + 1);
-        else if (i - l > 2) result.push("...");
-      }
-      result.push(i);
-      l = i;
-    }
-    return result;
-  };
-
-  return (
-    <div className="flex justify-between items-center p-4">
-      <div className="text-sm text-gray-600 dark:text-gray-400">
-        Showing {startIndex + 1} to{" "}
-        {Math.min(startIndex + itemsPerPage, totalItems)} of {totalItems}{" "}
-        entries
-      </div>
-      <div className="flex gap-2">
-        <button
-          onClick={() => onPageChange(Math.max(1, currentPage - 1))}
-          disabled={currentPage === 1}
-          className="btn btn-sm"
-        >
-          Previous
-        </button>
-        {getPageNumbers(currentPage, totalPages).map((page, index) => {
-          if (page === "...") {
-            return (
-              <span
-                key={`dots-${index}`}
-                className="px-2 py-1 text-gray-500 self-center"
-              >
-                ...
-              </span>
-            );
-          }
-          return (
-            <button
-              key={page}
-              onClick={() => onPageChange(page as number)}
-              className={`btn btn-sm ${currentPage === page ? "bg-blue-600 text-white" : "bg-gray-200 dark:bg-gray-700"}`}
-            >
-              {page}
-            </button>
-          );
-        })}
-        <button
-          onClick={() => onPageChange(Math.min(totalPages, currentPage + 1))}
-          disabled={currentPage === totalPages}
-          className="btn btn-sm"
-        >
-          Next
-        </button>
-      </div>
-    </div>
-  );
-};
-
 const StockManagementApp = () => {
   const navigate = useNavigate();
   const {
     paginatedItems,
     items,
     itemsTotal,
+    itemsTotalStockQty,
     stockIn,
     stockInTotal,
     stockOut,
@@ -152,20 +64,21 @@ const StockManagementApp = () => {
 
   const [activeTab, setActiveTab] = useState<
     "items" | "in" | "out" | "ledger" | "funds"
-  >("items");
+  >((location.state as any)?.tab || "items");
   const [itemsPage, setItemsPage] = useState(1);
   const [stockInPage, setStockInPage] = useState(1);
   const [stockOutPage, setStockOutPage] = useState(1);
   const [ledgerPage, setLedgerPage] = useState(1);
   const [fundsPage, setFundsPage] = useState(1);
   const [search, setSearch] = useState("");
+  const [categoryFilter, setCategoryFilter] = useState<string>("All");
   const [itemTypeFilter, setItemTypeFilter] = useState<"All" | "Consumable" | "Non-Consumable" | "Finance">("All");
   const [ledgerItemId, setLedgerItemId] = useState("All");
+  const [ledgerTxnTypeFilter, setLedgerTxnTypeFilter] = useState<"All" | "IN" | "OUT">("All");
 
   // NGO Funds transaction state
-  const [txnFilter, setTxnFilter] = useState<"All" | "Income" | "Expense">(
-    "All",
-  );
+  const [fundsSearch, setFundsSearch] = useState("");
+  const [fundsFlowFilter, setFundsFlowFilter] = useState<"All" | "Income" | "Expense">("All");
 
   const { can_add, can_update, can_delete } = useModuleAccess("stock-items");
 
@@ -208,14 +121,17 @@ const StockManagementApp = () => {
   };
 
   const filteredTxns = useMemo(() => {
-    const txns = (ngoFunds?.transactions || [])
+    let txns = (ngoFunds?.transactions || [])
       .slice()
       // Exclude auto-generated stock/asset issue entries – they are not real fund transactions
       .filter((t: any) => {
         const desc = String(t.description || "").toLowerCase();
-        return !desc.includes("issued from stock management") &&
-          !desc.includes("issued from asset management");
+        return (
+          !desc.includes("issued from stock management") &&
+          !desc.includes("issued from asset management")
+        );
       });
+
     // Normalize and sort transactions newest-first by date then created_at
     txns.sort(
       (a: any, b: any) =>
@@ -223,40 +139,70 @@ const StockManagementApp = () => {
         new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime() ||
         Number(b.id || 0) - Number(a.id || 0),
     );
-    if (txnFilter === "All") return txns;
-    if (txnFilter === "Income") {
-      return txns.filter((t) =>
-        ["Grant", "Donation", "Income"].includes(t.txn_type),
-      );
-    }
-    return txns.filter((t) => t.txn_type === "Expense");
-  }, [ngoFunds?.transactions, txnFilter]);
 
-  // Recompute running balance for filtered views
-  const filteredTxnsWithBalance = useMemo(() => {
-    if (txnFilter === "All") return filteredTxns; // use DB running_balance as-is
-    // For filtered views, recompute cumulative from the filtered rows (oldest first)
-    const sorted = [...filteredTxns].sort(
-      (a: any, b: any) =>
-        new Date(a.txn_date).getTime() - new Date(b.txn_date).getTime() ||
-        new Date(a.created_at || 0).getTime() - new Date(b.created_at || 0).getTime() ||
-        (a.id || 0) - (b.id || 0),
-    );
-    let running = 0;
-    const withBalance = sorted.map((t: any) => {
-      running += Math.abs(Number(t.amount || 0));
-      return { ...t, running_balance: running };
+    if (fundsFlowFilter === "Income") {
+      txns = txns.filter((t: any) =>
+        ["Grant", "Donation", "Income", "IN"].includes(t.txn_type),
+      );
+    } else if (fundsFlowFilter === "Expense") {
+      txns = txns.filter((t: any) => ["Expense", "OUT"].includes(t.txn_type));
+    }
+
+    if (fundsSearch.trim()) {
+      const q = fundsSearch.trim().toLowerCase();
+      txns = txns.filter((t: any) => {
+        const desc = String(t.description || "").toLowerCase();
+        const src = String(t.fund_source || "").toLowerCase();
+        const type = String(t.txn_type || "").toLowerCase();
+        const ref = String(t.reference_no || "").toLowerCase();
+        const amt = String(t.amount || "");
+        const projName = String(t.project_name || "").toLowerCase();
+        const projCode = String(t.project_code || "").toLowerCase();
+        return (
+          desc.includes(q) ||
+          src.includes(q) ||
+          type.includes(q) ||
+          ref.includes(q) ||
+          amt.includes(q) ||
+          projName.includes(q) ||
+          projCode.includes(q)
+        );
+      });
+    }
+
+    return txns;
+  }, [ngoFunds?.transactions, fundsFlowFilter, fundsSearch]);
+
+  // Each transaction preserves its authentic overall ledger running balance
+  const filteredTxnsWithBalance = filteredTxns;
+
+  const fundsSummary = useMemo(() => {
+    let totalIn = 0;
+    let totalOut = 0;
+    filteredTxns.forEach((t: any) => {
+      const isIncome = ["Grant", "Donation", "Income", "IN"].includes(t.txn_type);
+      const amt = Math.abs(Number(t.amount || 0));
+      if (isIncome) {
+        totalIn += amt;
+      } else {
+        totalOut += amt;
+      }
     });
-    // Return in original desc order
-    return withBalance.reverse();
-  }, [filteredTxns, txnFilter]);
+
+    return {
+      totalIn,
+      totalOut,
+      remainingBalance: Number(ngoFunds?.summary?.balance || 0),
+      count: filteredTxns.length,
+    };
+  }, [filteredTxns, ngoFunds?.summary?.balance]);
 
   useEffect(() => {
     const timer = setTimeout(() => {
-      getItemsPaginated(itemsPage, ITEMS_PER_PAGE, search, undefined, itemTypeFilter);
+      getItemsPaginated(itemsPage, ITEMS_PER_PAGE, search, categoryFilter, itemTypeFilter);
     }, 300);
     return () => clearTimeout(timer);
-  }, [itemsPage, search, itemTypeFilter]);
+  }, [itemsPage, search, categoryFilter, itemTypeFilter]);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -291,8 +237,17 @@ const StockManagementApp = () => {
     [benefitCategories],
   );
 
-  const isNonConsumable = (item: any) => !!item.asset_item_id;
+  const isNonConsumable = (item: any) => {
+    if (item.item_type === "Non-Consumable") return true;
+    if (item.asset_item_id) return true;
+    if (String(item.consumable_type) === "2") return true;
+    return false;
+  };
   const isFinance = (item: any) => {
+    if (item.item_type === "Finance") return true;
+    if (String(item.consumable_type) === "3") return true;
+    const cat = (item.category || "").toLowerCase();
+    if (cat.includes("monetory") || cat.includes("finance") || cat.includes("financial")) return true;
     if (item.benefit_item_id && masters.length > 0) {
       const masterItem = masters.find((m) => String(m.id) === String(item.benefit_item_id));
       if (masterItem && String(masterItem.consumable_type) === "3") {
@@ -304,6 +259,18 @@ const StockManagementApp = () => {
 
   // Items Tab Handlers
   const filteredItems = paginatedItems;
+
+  const displayStockQty = useMemo(() => {
+    if (typeof itemsTotalStockQty === "number" && itemsTotalStockQty > 0) {
+      return itemsTotalStockQty;
+    }
+    const pageSum = (paginatedItems || []).reduce(
+      (sum: number, it: any) => sum + Number(it.current_stock || 0),
+      0,
+    );
+    if (pageSum > 0) return pageSum;
+    return itemsTotalStockQty || 0;
+  }, [itemsTotalStockQty, paginatedItems]);
 
   // 1. Items Sorting
   const sortedItems = useMemo(() => {
@@ -472,12 +439,42 @@ const StockManagementApp = () => {
     });
   }, [stockOut, sortConfig]);
 
-  // 4. Ledger Sorting
+  // 4. Ledger Filtering & Sorting
+  const filteredLedger = useMemo(() => {
+    let list = ledger;
+    if (ledgerTxnTypeFilter !== "All") {
+      list = list.filter(
+        (r: any) => String(r.txn_type || "").toUpperCase() === ledgerTxnTypeFilter,
+      );
+    }
+    return list;
+  }, [ledger, ledgerTxnTypeFilter]);
+
+  const ledgerQuantitySummary = useMemo(() => {
+    let totalIn = 0;
+    let totalOut = 0;
+    filteredLedger.forEach((r: any) => {
+      const q = parseFloat(r.qty || 0);
+      if (String(r.txn_type || "").toUpperCase() === "IN") {
+        totalIn += q;
+      } else if (String(r.txn_type || "").toUpperCase() === "OUT") {
+        totalOut += q;
+      }
+    });
+    return {
+      totalIn,
+      totalOut,
+      totalFilteredQty: ledgerTxnTypeFilter === "IN" ? totalIn : ledgerTxnTypeFilter === "OUT" ? totalOut : (totalIn + totalOut),
+      netQty: totalIn - totalOut,
+      count: filteredLedger.length,
+    };
+  }, [filteredLedger, ledgerTxnTypeFilter]);
+
   const sortedLedger = useMemo(() => {
-    if (!sortConfig || sortConfig.table !== "ledger") return ledger;
+    if (!sortConfig || sortConfig.table !== "ledger") return filteredLedger;
     const { key: indexStr, direction } = sortConfig;
     const index = Number(indexStr);
-    return [...ledger].sort((a: any, b: any) => {
+    return [...filteredLedger].sort((a: any, b: any) => {
       let valA: any;
       let valB: any;
 
@@ -520,7 +517,7 @@ const StockManagementApp = () => {
         ? String(valA).localeCompare(String(valB))
         : String(valB).localeCompare(String(valA));
     });
-  }, [ledger, sortConfig]);
+  }, [filteredLedger, sortConfig]);
 
   // 5. Funds Sorting
   const sortedFunds = useMemo(() => {
@@ -528,16 +525,25 @@ const StockManagementApp = () => {
       return filteredTxnsWithBalance;
     const { key, direction } = sortConfig;
     return [...filteredTxnsWithBalance].sort((a: any, b: any) => {
-      let valA = a[key as keyof typeof a];
-      let valB = b[key as keyof typeof b];
+      let valA: any = a[key as keyof typeof a];
+      let valB: any = b[key as keyof typeof b];
+
+      if (key === "amount_in") {
+        valA = ["Grant", "Donation", "Income", "IN"].includes(a.txn_type) ? Number(a.amount || 0) : 0;
+        valB = ["Grant", "Donation", "Income", "IN"].includes(b.txn_type) ? Number(b.amount || 0) : 0;
+      } else if (key === "amount_out") {
+        valA = ["Expense", "OUT"].includes(a.txn_type) ? Number(a.amount || 0) : 0;
+        valB = ["Expense", "OUT"].includes(b.txn_type) ? Number(b.amount || 0) : 0;
+      } else if (key === "amount" || key === "running_balance") {
+        valA = Number(valA || 0);
+        valB = Number(valB || 0);
+      } else if (key === "txn_date") {
+        valA = new Date(valA || 0).getTime();
+        valB = new Date(valB || 0).getTime();
+      }
 
       if (valA === undefined || valA === null) valA = "";
       if (valB === undefined || valB === null) valB = "";
-
-      if (key === "amount" || key === "running_balance") {
-        valA = Number(valA || 0);
-        valB = Number(valB || 0);
-      }
 
       if (typeof valA === "number" && typeof valB === "number") {
         return direction === "asc" ? valA - valB : valB - valA;
@@ -630,7 +636,16 @@ const StockManagementApp = () => {
   ).map((row) => [
     fmtDate(row.txn_datetime),
     `${row.item_code || ""} ${row.item_name || ""}`.trim(),
-    row.txn_type,
+    <span
+      key={`type-${row.id || Math.random()}`}
+      className={`inline-flex items-center px-2 py-0.5 rounded text-xs font-semibold ${
+        row.txn_type === "IN"
+          ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-900/30 dark:text-emerald-300"
+          : "bg-rose-100 text-rose-800 dark:bg-rose-900/30 dark:text-rose-300"
+      }`}
+    >
+      {row.txn_type}
+    </span>,
     `${fmtNumber(row.qty)} ${resolveUnitForRow(row)}`.trim(),
     fmtNumber(row.balance_after),
     row.remarks || "-",
@@ -641,7 +656,7 @@ const StockManagementApp = () => {
 
   useEffect(() => {
     setLedgerPage(1);
-  }, [ledger.length]);
+  }, [filteredLedger.length, ledgerTxnTypeFilter]);
 
   useEffect(() => {
     setFundsPage(1);
@@ -809,9 +824,9 @@ const StockManagementApp = () => {
 
         {activeTab === "items" && (
           <>
-            <div className="card px-5 py-3 mb-4">
-              <div className="flex items-center gap-3">
-                <div className="relative flex-1">
+            <div className="card p-4 mb-4">
+              <div className="flex flex-wrap items-center gap-3">
+                <div className="relative flex-1 min-w-[200px]">
                   <input
                     type="text"
                     value={search}
@@ -826,30 +841,78 @@ const StockManagementApp = () => {
                     <i className="mgc_search_line text-lg" />
                   </span>
                 </div>
-                <select
-                  value={itemTypeFilter}
-                  onChange={(e) => {
-                    setItemTypeFilter(e.target.value as "All" | "Consumable" | "Non-Consumable" | "Finance");
-                    setItemsPage(1);
-                  }}
-                  className="form-select text-sm flex-1"
-                >
-                  <option value="All">All Types</option>
-                  <option value="Consumable">Consumable</option>
-                  <option value="Non-Consumable">Non-Consumable</option>
-                  <option value="Finance">Finance</option>
-                </select>
+                <div className="w-full sm:w-56">
+                  <select
+                    value={categoryFilter}
+                    onChange={(e) => {
+                      setCategoryFilter(e.target.value);
+                      setItemsPage(1);
+                    }}
+                    className="form-select text-sm w-full"
+                  >
+                    <option value="All">All Categories</option>
+                    {benefitCategories.map((c: any) => (
+                      <option key={c.id} value={c.id}>
+                        {c.type_name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="w-full sm:w-44">
+                  <select
+                    value={itemTypeFilter}
+                    onChange={(e) => {
+                      setItemTypeFilter(e.target.value as "All" | "Consumable" | "Non-Consumable" | "Finance");
+                      setItemsPage(1);
+                    }}
+                    className="form-select text-sm w-full"
+                  >
+                    <option value="All">All Types</option>
+                    <option value="Consumable">Consumable</option>
+                    <option value="Non-Consumable">Non-Consumable</option>
+                    <option value="Finance">Finance</option>
+                  </select>
+                </div>
                 <button
                   type="button"
                   onClick={() => {
                     setSearch("");
+                    setCategoryFilter("All");
                     setItemTypeFilter("All");
                     setItemsPage(1);
                   }}
-                  className="btn bg-dark/20 text-sm font-medium text-slate-800 dark:text-slate-200 hover:text-white hover:bg-dark flex-1"
+                  className="btn bg-dark/20 text-sm font-medium text-slate-800 dark:text-slate-200 hover:text-white hover:bg-dark whitespace-nowrap"
                 >
                   Reset
                 </button>
+              </div>
+
+              {/* Total Stock Quantity & Filtered Summary Strip */}
+              <div className="mt-3 pt-3 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3 text-xs">
+                <div className="flex flex-wrap items-center gap-4">
+                  <span className="text-slate-500 dark:text-slate-400">
+                    Total Current Stock Quantity: <strong className="text-emerald-600 dark:text-emerald-400 text-sm font-bold">{fmtNumber(displayStockQty)}</strong> units
+                  </span>
+                  {categoryFilter !== "All" && (
+                    <>
+                      <span className="text-slate-300 dark:text-slate-700">|</span>
+                      <span className="text-slate-500 dark:text-slate-400">
+                        Category: <span className="font-semibold text-primary">{benefitCategoryMap[categoryFilter] || categoryFilter}</span>
+                      </span>
+                    </>
+                  )}
+                  {itemTypeFilter !== "All" && (
+                    <>
+                      <span className="text-slate-300 dark:text-slate-700">|</span>
+                      <span className="text-slate-500 dark:text-slate-400">
+                        Type: <span className="font-semibold text-primary">{itemTypeFilter}</span>
+                      </span>
+                    </>
+                  )}
+                </div>
+                <div className="text-slate-500 dark:text-slate-400">
+                  Total Matching Items: <span className="font-semibold text-slate-700 dark:text-slate-300">{itemsTotal}</span>
+                </div>
               </div>
             </div>
 
@@ -915,7 +978,7 @@ const StockManagementApp = () => {
                               {item.name}
                             </td>
                             <td className="px-4 py-4 text-sm text-slate-600 dark:text-slate-300">
-                              {isNonConsumable(item) ? "Non-Consumable" : isFinance(item) ? "Finance" : "Consumable"}
+                              {item.item_type || (isNonConsumable(item) ? "Non-Consumable" : isFinance(item) ? "Finance" : "Consumable")}
                             </td>
                             <td className="px-4 py-4 text-sm text-slate-600 dark:text-slate-300 whitespace-nowrap">
                               {item.benefit_category_id
@@ -929,7 +992,9 @@ const StockManagementApp = () => {
                               {item.unit}
                             </td>
                             <td className="px-4 py-4 text-sm font-semibold text-slate-900 dark:text-white">
-                              {fmtNumber(item.current_stock)} {item.unit}
+                              {isFinance(item)
+                                ? `Rs. ${fmtNumber(item.current_stock)}`
+                                : `${fmtNumber(item.current_stock)} ${item.unit || ""}`.trim()}
                             </td>
                             {/* <td className="px-4 py-4 text-sm text-slate-600 dark:text-slate-300 truncate max-w-[160px]">
                               {item.location || "-"}
@@ -1054,20 +1119,94 @@ const StockManagementApp = () => {
 
         {activeTab === "ledger" && (
           <>
-            <div className="card p-5 mb-4">
-              <div className="max-w-sm">
-                <select
-                  value={ledgerItemId}
-                  onChange={(e) => changeLedgerFilter(e.target.value)}
-                  className="form-select w-full text-sm"
-                >
-                  <option value="All">All Items</option>
-                  {items.map((item: any) => (
-                    <option key={item.id} value={item.id}>
-                      {item.code} - {item.name}
-                    </option>
+            <div className="card p-4 mb-4">
+              <div className="flex flex-wrap items-center justify-between gap-4">
+                <div className="flex flex-wrap items-center gap-3 w-full sm:w-auto">
+                  <div className="w-full sm:w-72">
+                    <select
+                      value={ledgerItemId}
+                      onChange={(e) => changeLedgerFilter(e.target.value)}
+                      className="form-select w-full text-sm"
+                    >
+                      <option value="All">All Items</option>
+                      {items.map((item: any) => (
+                        <option key={item.id} value={item.id}>
+                          {item.code} - {item.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="w-full sm:w-48">
+                    <select
+                      value={ledgerTxnTypeFilter}
+                      onChange={(e) => {
+                        setLedgerTxnTypeFilter(e.target.value as "All" | "IN" | "OUT");
+                        setLedgerPage(1);
+                      }}
+                      className="form-select w-full text-sm font-medium"
+                    >
+                      <option value="All">All Movements (IN &amp; OUT)</option>
+                      <option value="IN">IN (Stock In)</option>
+                      <option value="OUT">OUT (Stock Out)</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-1 bg-slate-100 dark:bg-slate-800 p-1 rounded-lg">
+                  {(["All", "IN", "OUT"] as const).map((type) => (
+                    <button
+                      key={type}
+                      type="button"
+                      onClick={() => {
+                        setLedgerTxnTypeFilter(type);
+                        setLedgerPage(1);
+                      }}
+                      className={`px-3 py-1 text-xs font-semibold rounded-md transition-all ${
+                        ledgerTxnTypeFilter === type
+                          ? type === "IN"
+                            ? "bg-emerald-600 text-white shadow-sm"
+                            : type === "OUT"
+                              ? "bg-rose-600 text-white shadow-sm"
+                              : "bg-primary text-white shadow-sm"
+                          : "text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white"
+                      }`}
+                    >
+                      {type === "All" ? "All" : type === "IN" ? "IN" : "OUT"}
+                    </button>
                   ))}
-                </select>
+                </div>
+              </div>
+
+              {/* Total Quantity & Metrics Summary Strip */}
+              <div className="mt-3 pt-3 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3 text-xs">
+                <div className="flex flex-wrap items-center gap-4">
+                  {ledgerTxnTypeFilter === "All" ? (
+                    <>
+                      <span className="text-slate-500 dark:text-slate-400">
+                        Total In: <strong className="text-emerald-600 dark:text-emerald-400 font-bold">{fmtNumber(ledgerQuantitySummary.totalIn)}</strong>
+                      </span>
+                      <span className="text-slate-300 dark:text-slate-700">|</span>
+                      <span className="text-slate-500 dark:text-slate-400">
+                        Total Out: <strong className="text-rose-600 dark:text-rose-400 font-bold">{fmtNumber(ledgerQuantitySummary.totalOut)}</strong>
+                      </span>
+                      <span className="text-slate-300 dark:text-slate-700">|</span>
+                      <span className="text-slate-500 dark:text-slate-400">
+                        Total Movement Quantity: <strong className="text-slate-800 dark:text-slate-200 font-bold">{fmtNumber(ledgerQuantitySummary.totalFilteredQty)}</strong>
+                      </span>
+                    </>
+                  ) : ledgerTxnTypeFilter === "IN" ? (
+                    <span className="text-slate-500 dark:text-slate-400">
+                      Total In Quantity: <strong className="text-emerald-600 dark:text-emerald-400 text-sm font-bold">{fmtNumber(ledgerQuantitySummary.totalIn)}</strong>
+                    </span>
+                  ) : (
+                    <span className="text-slate-500 dark:text-slate-400">
+                      Total Out Quantity: <strong className="text-rose-600 dark:text-rose-400 text-sm font-bold">{fmtNumber(ledgerQuantitySummary.totalOut)}</strong>
+                    </span>
+                  )}
+                </div>
+                <div className="text-slate-500 dark:text-slate-400">
+                  Total Filtered Records: <span className="font-semibold text-slate-700 dark:text-slate-300">{ledgerQuantitySummary.count}</span>
+                </div>
               </div>
             </div>
             <div className="card">
@@ -1142,119 +1281,287 @@ const StockManagementApp = () => {
               />
             </div>
 
-            {/* 3. Dropdown Filter & Add Transaction Action */}
-            <div className="card p-5 mb-4">
+            {/* 2. Filter Toolbar */}
+            <div className="card p-4 mb-4">
               <div className="flex flex-wrap items-center justify-between gap-4">
-                <div className="max-w-xs w-full">
-                  <select
-                    value={txnFilter}
-                    onChange={(e) => {
-                      setTxnFilter(e.target.value as any);
-                      setFundsPage(1);
-                    }}
-                    className="form-select w-full text-sm"
-                  >
-                    <option value="All">All Types (Income & Expense)</option>
-                    <option value="Income">
-                      Income (Grants / Donations / Income)
-                    </option>
-                    <option value="Expense">Expense (Direct Expenses)</option>
-                  </select>
-                </div>
-                {can_add && (
+                <div className="flex flex-wrap items-center gap-3 flex-1 min-w-[280px]">
+                  {/* Search input */}
+                  <div className="relative flex-1 min-w-[200px] max-w-md">
+                    <input
+                      type="text"
+                      value={fundsSearch}
+                      onChange={(e) => {
+                        setFundsSearch(e.target.value);
+                        setFundsPage(1);
+                      }}
+                      className="form-input w-full pe-10 text-sm"
+                      placeholder="Search by description, source, reference, amount..."
+                    />
+                    <span className="absolute inset-y-0 end-3 flex items-center text-slate-400">
+                      <i className="mgc_search_line text-lg" />
+                    </span>
+                  </div>
+
+                  {/* Flow Filter Buttons */}
+                  <div className="flex items-center gap-1.5 bg-slate-100 dark:bg-slate-800 p-1 rounded">
+                    {(["All", "Income", "Expense"] as const).map((type) => (
+                      <button
+                        key={type}
+                        type="button"
+                        onClick={() => {
+                          setFundsFlowFilter(type);
+                          setFundsPage(1);
+                        }}
+                        className={`px-3 py-1 text-xs font-semibold rounded transition-colors ${
+                          fundsFlowFilter === type
+                            ? type === "Income"
+                              ? "bg-emerald-600 text-white shadow-sm"
+                              : type === "Expense"
+                              ? "bg-rose-600 text-white shadow-sm"
+                              : "bg-primary text-white shadow-sm"
+                            : "text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700"
+                        }`}
+                      >
+                        {type === "All"
+                          ? "All Funds"
+                          : type === "Income"
+                          ? "Funds In (Income)"
+                          : "Funds Out (Expenses)"}
+                      </button>
+                    ))}
+                  </div>
+
+                  {/* Reset Button */}
                   <button
                     type="button"
-                    onClick={() =>
-                      navigate("/apps/stock-management/add-fund-transaction")
-                    }
-                    className="btn bg-primary text-sm font-medium text-white hover:bg-primary-600 flex items-center gap-2"
+                    onClick={() => {
+                      setFundsSearch("");
+                      setFundsFlowFilter("All");
+                      setFundsPage(1);
+                    }}
+                    className="btn bg-dark/20 text-sm font-medium text-slate-800 dark:text-slate-200 hover:text-white hover:bg-dark whitespace-nowrap"
                   >
-                    <i className="mgc_add_line text-base" />
-                    Add Transaction
+                    Reset
                   </button>
-                )}
+                </div>
+              </div>
+
+              {/* Dynamic Summary Strip */}
+              <div className="mt-3 pt-3 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3 text-xs">
+                <div className="flex flex-wrap items-center gap-4">
+                  <span className="text-slate-500 dark:text-slate-400">
+                    Total Funds In: <strong className="text-emerald-600 dark:text-emerald-400 text-sm font-bold">+{fmtNumber(fundsSummary.totalIn)}</strong>
+                  </span>
+                  <span className="text-slate-300 dark:text-slate-700">|</span>
+                  <span className="text-slate-500 dark:text-slate-400">
+                    Total Spent (Out): <strong className="text-rose-600 dark:text-rose-400 text-sm font-bold">-{fmtNumber(fundsSummary.totalOut)}</strong>
+                  </span>
+                  <span className="text-slate-300 dark:text-slate-700">|</span>
+                  <span className="text-slate-500 dark:text-slate-400">
+                    Current Balance: <strong className="text-primary text-sm font-bold">₹{fmtNumber(fundsSummary.remainingBalance)}</strong>
+                  </span>
+                  {fundsFlowFilter !== "All" && (
+                    <>
+                      <span className="text-slate-300 dark:text-slate-700">|</span>
+                      <span className="text-slate-500 dark:text-slate-400">
+                        Flow: <span className="font-semibold text-primary">{fundsFlowFilter === "Income" ? "Funds In" : "Funds Out"}</span>
+                      </span>
+                    </>
+                  )}
+                </div>
+
+                <div className="text-slate-500 dark:text-slate-400">
+                  Matching Records:{" "}
+                  <span className="font-semibold text-slate-700 dark:text-slate-300">
+                    {fundsSummary.count}
+                  </span>
+                </div>
               </div>
             </div>
 
-            {/* 4. Transactions Table */}
+            {/* 3. Transactions Table */}
             <div className="card">
-              <div className="overflow-x-hidden">
-                <table className="table-fixed w-full divide-y divide-slate-200 dark:divide-slate-700">
+              <div className="overflow-x-auto">
+                <table className="w-full divide-y divide-slate-200 dark:divide-slate-700">
                   <thead className="bg-slate-50 dark:bg-slate-900">
                     <tr>
-                      {[
-                        ["Date", "txn_date"],
-                        ["Description", "description"],
-                        ["Source / Head", "fund_source"],
-                        ["Type", "txn_type"],
-                        ["Amount", "amount"],
-                        [
-                          txnFilter === "All"
-                            ? "Overall Running Balance"
-                            : txnFilter === "Income"
-                              ? "Cumulative Income"
-                              : "Cumulative Expense",
-                          "running_balance",
-                        ],
-                      ].map(([label, key]) => (
-                        <th
-                          key={key}
-                          onClick={() => handleSort("funds", key)}
-                          className="px-4 py-3 text-left text-xs font-semibold uppercase tracking-[0.12em] text-slate-500 dark:text-slate-400 cursor-pointer select-none"
-                        >
-                          <div className="flex items-center gap-1">
-                            {label}
-                            {renderSortIcon("funds", key)}
-                          </div>
-                        </th>
-                      ))}
+                      <th className="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 w-16">
+                        SL NO
+                      </th>
+                      <th
+                        onClick={() => handleSort("funds", "txn_date")}
+                        className="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 cursor-pointer hover:text-primary"
+                      >
+                        <div className="flex items-center gap-1">
+                          Date
+                          {renderSortIcon("funds", "txn_date")}
+                        </div>
+                      </th>
+                      <th
+                        onClick={() => handleSort("funds", "description")}
+                        className="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 cursor-pointer hover:text-primary"
+                      >
+                        <div className="flex items-center gap-1">
+                          Description
+                          {renderSortIcon("funds", "description")}
+                        </div>
+                      </th>
+                      <th
+                        onClick={() => handleSort("funds", "fund_source")}
+                        className="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 cursor-pointer hover:text-primary"
+                      >
+                        <div className="flex items-center gap-1">
+                          Source / Head
+                          {renderSortIcon("funds", "fund_source")}
+                        </div>
+                      </th>
+                      <th
+                        onClick={() => handleSort("funds", "txn_type")}
+                        className="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 cursor-pointer hover:text-primary"
+                      >
+                        <div className="flex items-center gap-1">
+                          Flow
+                          {renderSortIcon("funds", "txn_type")}
+                        </div>
+                      </th>
+                      <th
+                        onClick={() => handleSort("funds", "amount_in")}
+                        className="px-4 py-3 text-right text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 cursor-pointer hover:text-primary"
+                      >
+                        <div className="flex items-center justify-end gap-1">
+                          Funds In (+)
+                          {renderSortIcon("funds", "amount_in")}
+                        </div>
+                      </th>
+                      <th
+                        onClick={() => handleSort("funds", "amount_out")}
+                        className="px-4 py-3 text-right text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 cursor-pointer hover:text-primary"
+                      >
+                        <div className="flex items-center justify-end gap-1">
+                          Funds Out (-)
+                          {renderSortIcon("funds", "amount_out")}
+                        </div>
+                      </th>
+                      <th
+                        onClick={() => handleSort("funds", "running_balance")}
+                        className="px-4 py-3 text-right text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 cursor-pointer hover:text-primary"
+                      >
+                        <div className="flex items-center justify-end gap-1">
+                          Balance
+                          {renderSortIcon("funds", "running_balance")}
+                        </div>
+                      </th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-200 dark:divide-slate-700">
                     {fundsPageRows.length ? (
-                      fundsPageRows.map((row: any) => {
-                        const isExp = row.txn_type === "Expense";
-                        const typeBadgeColor =
-                          row.txn_type === "Grant"
-                            ? "bg-blue-100 text-blue-800 dark:bg-blue-900/30 dark:text-blue-400"
-                            : row.txn_type === "Donation"
-                              ? "bg-purple-100 text-purple-800 dark:bg-purple-900/30 dark:text-purple-400"
-                              : row.txn_type === "Income"
-                                ? "bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-400"
-                                : "bg-red-100 text-red-800 dark:bg-red-900/30 dark:text-red-400"; // Expense
+                      fundsPageRows.map((row: any, idx: number) => {
+                        const isExp = ["Expense", "OUT"].includes(row.txn_type);
+                        const isIn = !isExp;
+                        const inAmt = isIn ? Number(row.amount || 0) : 0;
+                        const outAmt = isExp ? Number(row.amount || 0) : 0;
 
                         return (
                           <tr
-                            key={row.id}
-                            className="hover:bg-slate-50 dark:hover:bg-slate-900"
+                            key={row.id || idx}
+                            className="hover:bg-slate-50/60 dark:hover:bg-slate-800/40"
                           >
-                            <td className="px-4 py-4 text-sm text-slate-600 dark:text-slate-300">
+                            <td className="px-4 py-3.5 text-xs text-slate-500 font-medium">
+                              {idx + 1 + fundsStartIndex}
+                            </td>
+                            <td className="px-4 py-3.5 text-sm text-slate-600 dark:text-slate-300 whitespace-nowrap">
                               {fmtDate(row.txn_date)}
                             </td>
-                            <td className="px-4 py-4 text-sm font-medium text-slate-950 dark:text-white truncate max-w-[320px]">
-                              {row.description}
+                            <td className="px-4 py-3.5 text-sm">
+                              <span className="font-semibold text-slate-800 dark:text-slate-200 block">
+                                {row.description}
+                              </span>
                               {row.reference_no && (
-                                <span className="block text-xs text-slate-400 font-normal mt-0.5">
+                                <span className="text-xs text-slate-500 block truncate max-w-xs mt-0.5">
                                   Ref: {row.reference_no}
                                 </span>
                               )}
                             </td>
-                            <td className="px-4 py-4 text-sm text-slate-700 dark:text-slate-300">
-                              {row.fund_source}
+                            <td className="px-4 py-3.5 text-sm">
+                              {row.project_name ? (
+                                <div className="space-y-1">
+                                  <div className="flex items-center gap-1.5 flex-wrap">
+                                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-semibold bg-indigo-50 text-indigo-700 dark:bg-indigo-950/40 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800">
+                                      <i className="mgc_folder_line text-xs" /> Project: {row.project_name}
+                                    </span>
+                                    {row.fund_source && (
+                                      <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[11px] font-medium bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-400">
+                                        {row.fund_source}
+                                      </span>
+                                    )}
+                                  </div>
+                                  {row.project_code && (
+                                    <span className="text-[11px] text-slate-400 block font-normal">
+                                      {row.project_code}
+                                    </span>
+                                  )}
+                                </div>
+                              ) : String(row.fund_source || "").toLowerCase().includes("beneficiary") ||
+                                String(row.description || "").toLowerCase().includes("beneficiary") ? (
+                                <div className="space-y-0.5">
+                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-semibold bg-purple-50 text-purple-700 dark:bg-purple-950/40 dark:text-purple-300 border border-purple-200 dark:border-purple-800">
+                                    <i className="mgc_user_heart_line text-xs" /> Beneficiary
+                                  </span>
+                                  {row.fund_source && row.fund_source !== "Beneficiary" && (
+                                    <span className="text-[11px] text-slate-500 block">
+                                      {row.fund_source}
+                                    </span>
+                                  )}
+                                </div>
+                              ) : String(row.fund_source || "").toLowerCase().includes("asset") ||
+                                String(row.description || "").toLowerCase().includes("asset") ? (
+                                <div>
+                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-semibold bg-amber-50 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300 border border-amber-200 dark:border-amber-800">
+                                    <i className="mgc_computer_line text-xs" /> Asset Management
+                                  </span>
+                                </div>
+                              ) : row.txn_type === "Donation" ? (
+                                <div className="space-y-0.5">
+                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-semibold bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
+                                    <i className="mgc_user_smile_line text-xs" /> Donor: {row.fund_source || "Anonymous"}
+                                  </span>
+                                </div>
+                              ) : (
+                                <span className="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300">
+                                  {row.fund_source || "-"}
+                                </span>
+                              )}
                             </td>
-                            <td className="px-4 py-4 text-sm">
-                              <span
-                                className={`inline-flex px-2.5 py-1 rounded text-xs font-semibold uppercase tracking-wider ${typeBadgeColor}`}
-                              >
-                                {row.txn_type}
-                              </span>
+                            <td className="px-4 py-3.5 text-sm whitespace-nowrap">
+                              {isExp ? (
+                                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-rose-100 text-rose-800 dark:bg-rose-900/30 dark:text-rose-400">
+                                  <i className="mgc_arrow_up_line text-xs" /> Funds Out
+                                </span>
+                              ) : (
+                                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800 dark:bg-emerald-900/30 dark:text-emerald-400">
+                                  <i className="mgc_arrow_down_line text-xs" /> Funds In ({row.txn_type})
+                                </span>
+                              )}
                             </td>
-                            <td
-                              className={`px-4 py-4 text-sm font-semibold ${isExp ? "text-danger" : "text-success"}`}
-                            >
-                              {isExp ? "-" : "+"} ₹{fmtNumber(row.amount)}
+                            <td className="px-4 py-3.5 text-sm text-right whitespace-nowrap">
+                              {inAmt > 0 ? (
+                                <span className="font-bold text-emerald-600 dark:text-emerald-400">
+                                  +₹{fmtNumber(inAmt)}
+                                </span>
+                              ) : (
+                                <span className="text-slate-400">-</span>
+                              )}
                             </td>
-                            <td className="px-4 py-4 text-sm font-bold text-slate-950 dark:text-white">
+                            <td className="px-4 py-3.5 text-sm text-right whitespace-nowrap">
+                              {outAmt > 0 ? (
+                                <span className="font-bold text-rose-600 dark:text-rose-400">
+                                  -₹{fmtNumber(outAmt)}
+                                </span>
+                              ) : (
+                                <span className="text-slate-400">-</span>
+                              )}
+                            </td>
+                            <td className="px-4 py-3.5 text-sm font-bold text-slate-900 dark:text-white text-right whitespace-nowrap">
                               ₹{fmtNumber(row.running_balance)}
                             </td>
                           </tr>
@@ -1263,7 +1570,7 @@ const StockManagementApp = () => {
                     ) : (
                       <tr>
                         <td
-                          colSpan={6}
+                          colSpan={8}
                           className="py-12 text-center text-slate-400"
                         >
                           <i className="mgc_inbox_line text-4xl block mb-2 opacity-50" />

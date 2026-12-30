@@ -39,7 +39,18 @@ const Login = () => {
   const location = useLocation();
 
   // redirection back to where user got redirected from
-  const redirectUrl = location?.search?.slice(6) || "/";
+  // const redirectUrl = location?.search?.slice(6) || "/";
+  const nextParam = location?.search?.slice(6);
+  const redirectUrl = (!nextParam || nextParam === "/") ? "/dashboard" : nextParam;
+
+  const BottomLink = () => (
+    <p className="text-gray-500 text-center text-xs mt-4">
+      Don't have an NGO workspace yet?{" "}
+      <Link to="/start-trial" className="text-primary font-bold hover:underline ms-1">
+        Start 14-Day Free Trial
+      </Link>
+    </p>
+  );
 
   return (
     <>
@@ -48,7 +59,7 @@ const Login = () => {
       <AuthLayout
         authTitle="Sign In"
         helpText="Enter your email address and password to access admin panel."
-        bottomLinks={null}
+        bottomLinks={<BottomLink />}
       >
         <VerticalForm<loginData>
           onSubmit={onSubmit}

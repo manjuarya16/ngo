@@ -342,6 +342,7 @@ const ProjectIssueStockTab = ({
     setIsSaving(true);
     try {
       for (const pendingItem of pendingItems) {
+        const issueQty = Math.max(1, Number(pendingItem.qty) || 1);
         if (pendingItem.source === "reserved") {
           const response = await API.post(
             "/project-management/issue-project-inventory",
@@ -349,7 +350,7 @@ const ProjectIssueStockTab = ({
               project_id: resolvedUuid,
               inventory_transaction_id:
                 pendingItem.inventory_transaction_id || pendingItem.item_id,
-              qty: pendingItem.qty,
+              qty: issueQty,
               issue_date: pendingItem.issue_date || issueDate,
               issued_by: pendingItem.issued_by || issuedByName,
               purpose: pendingItem.purpose || purposeText,
@@ -365,25 +366,25 @@ const ProjectIssueStockTab = ({
         } else if (pendingItem.type === "asset") {
           const result = await issueProjectAsset({
             item_id: pendingItem.item_id,
-            qty: pendingItem.qty,
+            qty: issueQty,
             project_id: resolvedUuid,
             issue_date: pendingItem.issue_date || issueDate,
             issued_to: pendingItem.issued_by || issuedByName,
             remarks: pendingItem.remarks || remarksText,
-            unit_cost: pendingItem.unit_cost,
+            unit_cost: numberValue(pendingItem.unit_cost),
           });
           if (!result)
             throw new Error(`Failed to issue asset: ${pendingItem.item_name}`);
         } else {
           const issuedId = await addStockOut({
             item_id: pendingItem.item_id,
-            qty: pendingItem.qty,
+            qty: issueQty,
             purpose: "Other",
             issue_date: pendingItem.issue_date || issueDate,
             issued_by: pendingItem.issued_by || issuedByName,
             remarks: pendingItem.remarks || remarksText,
             project_id: resolvedUuid,
-            unit_cost: pendingItem.unit_cost,
+            unit_cost: numberValue(pendingItem.unit_cost),
           });
           if (!issuedId)
             throw new Error(`Failed to issue stock: ${pendingItem.item_name}`);
@@ -408,11 +409,13 @@ const ProjectIssueStockTab = ({
   };
 
   const totalValue = issuedItems.reduce(
-    (sum, issuedItem) => sum + issuedItem.qty * issuedItem.unit_cost,
+    (sum, issuedItem) =>
+      sum + (Number(issuedItem.qty) || 0) * (Number(issuedItem.unit_cost) || 0),
     0,
   );
   const pendingValue = pendingItems.reduce(
-    (sum, pendingItem) => sum + pendingItem.qty * pendingItem.unit_cost,
+    (sum, pendingItem) =>
+      sum + (Number(pendingItem.qty) || 0) * (Number(pendingItem.unit_cost) || 0),
     0,
   );
 
@@ -679,12 +682,23 @@ const ProjectIssueStockTab = ({
                         pattern="[0-9]*"
                         className="form-input w-20 text-sm"
                         style={{ MozAppearance: "textfield" } as any}
-                        value={pendingItem.qty}
-                        onChange={(e) =>
-                          updatePending(index, {
-                            qty: Number(e.target.value.replace(/[^0-9]/g, "")) || 1,
-                          })
+                        value={
+                          pendingItem.qty === 0 || pendingItem.qty === ""
+                            ? ""
+                            : pendingItem.qty
                         }
+                        onChange={(e) => {
+                          const cleaned = e.target.value.replace(/[^0-9]/g, "");
+                          updatePending(index, {
+                            qty: cleaned === "" ? "" : Number(cleaned),
+                          });
+                        }}
+                        onBlur={() => {
+                          const currentVal = Number(pendingItem.qty);
+                          if (!currentVal || currentVal <= 0) {
+                            updatePending(index, { qty: 1 });
+                          }
+                        }}
                       />
                     </td>
                     <td className="px-3 py-2">
@@ -842,7 +856,10 @@ const ProjectIssueStockTab = ({
                       )}
                     </td>
                     <td className="px-3 py-3 font-medium">
-                      {formatCurrency(issuedItem.qty * issuedItem.unit_cost)}
+                      {formatCurrency(
+                        (Number(issuedItem.qty) || 0) *
+                          (Number(issuedItem.unit_cost) || 0),
+                      )}
                     </td>
                     <td className="px-3 py-3">
                       {issuedItem.issue_date

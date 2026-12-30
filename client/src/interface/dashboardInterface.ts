@@ -1,45 +1,31 @@
 import type { ReactNode } from "react";
 
 export interface DashboardData {
-  site_funds?: { all_time_received: number; all_time_spent: number; fy_received: number; balance: number };
   beneficiaries: { total: number; active: number; inactive: number; pending: number };
-  donors: { total: number; active: number; csr_corporate?: number; individual?: number };
+  donors: { total: number; active: number; csr_corporate: number; individual: number };
   donations: {
     total: number;
     amount: number;
-    month_amount?: number;
     donors: number;
-    avg_amount?: number;
-    success?: number;
-    processing?: number;
-    pending?: number;
+    avg_amount: number;
+    success: number;
+    processing: number;
+    pending: number;
   };
-  expenses?: { total: number; month_amount: number };
-  branches: { total: number; active: number; inactive?: number };
+  branches: { total: number; active: number; inactive: number };
   departments: { total: number; active: number };
-  stock: {
-    total_items: number;
-    total_stock: number;
-    low_stock_items: number;
-    inactive_items: number;
-    fixed_assets_count?: number;
-    fixed_assets_qty?: number;
-  };
-  assets?: { total_items: number; total_qty: number };
-  volunteers?: { total: number; active: number };
-  volunteer_tasks: { total: number; assigned: number; in_progress?: number; completed: number; high: number; overdue: number };
-  attendance?: { total_records: number; today_present: number };
-  salaries?: { total_disbursed: number; total_records: number; paid_count: number };
+  stock: { total_items: number; total_stock: number; low_stock_items: number; inactive_items: number };
+  volunteer_tasks: { total: number; assigned: number; completed: number; high: number; overdue: number };
   projects: {
     total: number;
     active: number;
     completed: number;
-    draft?: number;
-    on_hold?: number;
-    closed?: number;
+    draft: number;
+    on_hold: number;
+    closed: number;
     budget_total: number;
   };
-  alerts?: Array<{ type: string; severity: number; message: string }>;
+  alerts: Array<{ type: string; severity: number; message: string }>;
 }
 
 export interface DashboardProjectStatusItem {
@@ -199,10 +185,12 @@ export interface ProjectsDashboardKpi {
   active_projects: number | string;
   completed_projects: number | string;
   total_sanctioned: number | string;
+  sanctioned_budget?: number | string;
   budget_allocated: number | string;
   budget_utilized: number | string;
   budget_lines: number | string;
   expense_total: number | string;
+  total_expenses?: number | string;
   expense_entries: number | string;
   total_programs: number | string;
   team_members: number | string;
@@ -225,10 +213,13 @@ export interface ProjectsDashboardItem {
 export interface ProjectsDashboardBudgetProject {
   project_id: string;
   project_name: string;
+  label?: string;
   project_code?: string | null;
   sanctioned_budget: number | string;
+  sanctioned?: number | string;
   allocated: number | string;
   utilized: number | string;
+  utilized_budget?: number | string;
   expenses: number | string;
   budget_lines: number;
 }

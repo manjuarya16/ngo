@@ -13,16 +13,10 @@ interface SkillsTabProps {
   volunteerMasters: VolunteerMaster[];
   register: UseFormRegister<VolunteerFormData>;
   errors: FieldErrors<VolunteerFormData>;
-  watch?: any;
 }
 
-const SkillsTab = ({
-  volunteerMasters,
-  register,
-  errors,
-  watch,
-}: SkillsTabProps) => {
-  const renderSelect = makeRenderSelect(register, errors, watch);
+const SkillsTab = ({ volunteerMasters, register, errors }: SkillsTabProps) => {
+  const renderSelect = makeRenderSelect(register, errors);
   const renderFieldErrors = makeRenderFieldErrors(errors);
   const cls = makeInputCls(errors);
 
@@ -57,9 +51,8 @@ const SkillsTab = ({
         <Field label="Can Train Others">
           <select
             className={cls("can_train_others")}
-            value={String(watch ? (watch("can_train_others") ? "true" : "false") : "false")}
             {...register("can_train_others", {
-              setValueAs: (v) => v === "true" || v === true,
+              setValueAs: (v) => v === "true",
             })}
           >
             <option value="false">No</option>

@@ -35,8 +35,9 @@ export interface RoleStore {
   loading: boolean;
   error: string | null;
   selectedRole: Role | null;
+  isSuperAdminMode?: boolean;
 
-  fetchRoles: () => Promise<void>;
+  fetchRoles: (force?: boolean, isSuperAdminMode?: boolean) => Promise<void>;
   fetchRoleById: (id: number) => Promise<void>;
   addRole: (roleData: any) => Promise<void>;
   updateRole: (id: number, roleData: any) => Promise<void>;

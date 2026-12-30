@@ -116,7 +116,9 @@ export const createUserSchema = z
       z
         .number({ error: "Role is required" })
         .int()
-        .positive({ message: "Role is required" }),
+        .positive({ message: "Role is required" })
+        .optional()
+        .nullable(),
     ),
 
     branch_id: z.preprocess(
@@ -127,7 +129,9 @@ export const createUserSchema = z
       z
         .number({ error: "Branch is required" })
         .int()
-        .positive({ message: "Branch is required" }),
+        .positive({ message: "Branch is required" })
+        .optional()
+        .nullable(),
     ),
 
     department_id: z.preprocess(
@@ -138,7 +142,9 @@ export const createUserSchema = z
       z
         .number({ error: "Department is required" })
         .int()
-        .positive({ message: "Department is required" }),
+        .positive({ message: "Department is required" })
+        .optional()
+        .nullable(),
     ),
 
     state_id: z.preprocess((val) => {
@@ -153,7 +159,8 @@ export const createUserSchema = z
 
     password: z
       .string({ error: "Password is required" })
-      .min(6, "Password must be at least 6 characters"),
+      .min(6, "Password must be at least 6 characters")
+      .max(50, "Password must not exceed 50 characters"),
 
     password_confirm: z.string().optional(),
   })
@@ -190,7 +197,9 @@ export const updateUserSchema = z
       z
         .number({ error: "Role is required" })
         .int()
-        .positive({ message: "Role is required" }),
+        .positive({ message: "Role is required" })
+        .optional()
+        .nullable(),
     ),
 
     branch_id: z.preprocess(
@@ -201,7 +210,9 @@ export const updateUserSchema = z
       z
         .number({ error: "Branch is required" })
         .int()
-        .positive({ message: "Branch is required" }),
+        .positive({ message: "Branch is required" })
+        .optional()
+        .nullable(),
     ),
 
     department_id: z.preprocess(
@@ -212,7 +223,9 @@ export const updateUserSchema = z
       z
         .number({ error: "Department is required" })
         .int()
-        .positive({ message: "Department is required" }),
+        .positive({ message: "Department is required" })
+        .optional()
+        .nullable(),
     ),
 
     state_id: z.preprocess((val) => {
@@ -227,7 +240,10 @@ export const updateUserSchema = z
 
     password: z
       .string()
-      .min(6, "Password must be at least 6 characters")
+      .max(50, "Password must not exceed 50 characters")
+      .refine((val) => !val || val.length >= 6, {
+        message: "Password must be at least 6 characters",
+      })
       .optional()
       .or(z.literal("")),
 
@@ -271,7 +287,8 @@ export const resetPasswordSchema = z
     email: z.string().email("Please enter a valid email address"),
     new_password: z
       .string({ error: "New password is required" })
-      .min(6, "Password must be at least 6 characters"),
+      .min(6, "Password must be at least 6 characters")
+      .max(50, "Password must not exceed 50 characters"),
     confirm_password: z
       .string({ error: "Please confirm your password" })
       .min(1, "Please confirm your password"),

@@ -9,5 +9,6 @@ export { useDepartmentStore } from "./departmentStore";
 export { useBeneficiaryMasterStore } from "./beneficiaryMasterStore";
 export { useDonationMasterStore } from "./donationMasterStore";
 export { useStockStore } from "./stockStore";
-// export { useProjectManagementStore } from "./projectManagementStore";
 export { useVolunteerAttendanceStore } from "./volunteerAttendanceStore";
+export { useVolunteerStore } from "./volunteerStore";
+export { useVolunteerMasterStore } from "./volunteerMasterStore";

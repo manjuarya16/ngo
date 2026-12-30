@@ -51,10 +51,16 @@ const StockOutPage = () => {
   const [ngoFundBalance, setNgoFundBalance] = useState<number | null>(null);
   const [ngoFundLoading, setNgoFundLoading] = useState(false);
 
+  const DEFAULT_STOCK_ENTRY_TYPES = [
+    { id: 1, donation_name: "Consumable", type_name: "Consumable" },
+    { id: 2, donation_name: "Non-Consumable", type_name: "Non-Consumable" },
+    { id: 3, donation_name: "Finance", type_name: "Finance" },
+  ];
+
   // Item type state
   const [itemTypes, setItemTypes] = useState<
-    { id: number; donation_name: string }[]
-  >([]);
+    { id: number; donation_name: string; type_name?: string }[]
+  >(DEFAULT_STOCK_ENTRY_TYPES);
   const [selectedItemType, setSelectedItemType] = useState<number | null>(null);
 
   // Autocomplete state for items
@@ -83,12 +89,16 @@ const StockOutPage = () => {
     API.get(`/donationmaster/values/${IN_KIND_ID}`)
       .then((res) => {
         const fetchedTypes = res.data.data || [];
-        setItemTypes([
-          ...fetchedTypes,
-          { id: 3, donation_name: "Finance", type_name: "Finance" },
-        ]);
+        if (fetchedTypes.length > 0) {
+          setItemTypes([
+            ...fetchedTypes,
+            { id: 3, donation_name: "Finance", type_name: "Finance" },
+          ]);
+        } else {
+          setItemTypes(DEFAULT_STOCK_ENTRY_TYPES);
+        }
       })
-      .catch(() => setItemTypes([]));
+      .catch(() => setItemTypes(DEFAULT_STOCK_ENTRY_TYPES));
   }, []);
 
   useEffect(() => {
@@ -548,7 +558,7 @@ const StockOutPage = () => {
                     <option value="">All Types</option>
                     {itemTypes.map((t) => (
                       <option key={t.id} value={t.id}>
-                        {t.donation_name}
+                        {t.donation_name || t.type_name}
                       </option>
                     ))}
                   </select>

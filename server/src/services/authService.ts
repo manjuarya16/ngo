@@ -24,7 +24,10 @@ const authService = {
   /** * Login user with email/username and password*/
   login: async (req: Request, res: Response) => {
     try {
-      const { username, password }: LoginInterface = req.body;
+      let { username, password }: LoginInterface = req.body;
+
+      password = (password || "").trim();
+      username = (username || "").trim().toLowerCase();
 
       // Validation
       if (!username || !password) {
@@ -42,6 +45,22 @@ const authService = {
         );
         const users = result.rows;
         if (!users || users.length === 0) {
+          // Check if the user exists but is suspended
+          const suspendedCheck = await db.query(
+            "SELECT status FROM public.users WHERE LOWER(email) = LOWER($1) AND deleted_by IS NULL",
+            [username]
+          );
+          
+          if (suspendedCheck.rows.length > 0) {
+            const u = suspendedCheck.rows[0];
+            if (u.status === false || u.status === 0 || String(u.status) === "0" || String(u.status) === "false" || u.status === null) {
+              return res.status(403).json({
+                success: false,
+                message: "This user is suspended.",
+              });
+            }
+          }
+
           return res.status(200).json({
             success: false,
             message: "Invalid email or password",
@@ -60,6 +79,29 @@ const authService = {
             success: false,
             message: "Invalid email or password",
           });
+        }
+
+        // Check if the user's organization has expired or is suspended
+        if (user.organization_id) {
+          const orgRes = await db.query(
+            "SELECT * FROM public.fn_get_organization_auth_status($1)",
+            [user.organization_id]
+          );
+          if (orgRes.rows.length > 0) {
+            const org = orgRes.rows[0];
+            const isExpired = org.computed_status === "Expired" || (org.subscription_expiry_date && new Date(org.subscription_expiry_date) < new Date());
+
+            if (org.status === false || org.subscription_status === "Suspended" || isExpired) {
+              const isOrgAdmin = user.role_id === 1 || user.role_name === "Admin" || user.email === org.email;
+              if (!isOrgAdmin) {
+                return res.status(403).json({
+                  success: false,
+                  message: "Your organization account has expired or is suspended. Please contact your administrator to renew.",
+                  subscription_expired: true,
+                });
+              }
+            }
+          }
         }
 
         // Generate JWT token

@@ -10,7 +10,7 @@ import {
 } from "@/utils/swalAlert";
 
 import { API } from "@/config";
-import { useUserStore } from "@/store";
+import { useVolunteerStore } from "@/store";
 import { editFields } from "./fields";
 import { FormField } from "./data";
 
@@ -56,7 +56,7 @@ const validateTaskDates = (data: any) => {
 const VolunteerTaskEdit = () => {
   const navigate = useNavigate();
   const { id } = useParams();
-  const { fetchUsers, users } = useUserStore();
+  const { fetchVolunteers, volunteers } = useVolunteerStore();
 
   const [formData, setFormData] = useState<any>({
     user_id: "",
@@ -73,8 +73,8 @@ const VolunteerTaskEdit = () => {
   const [errors, setErrors] = useState<Record<string, string>>({});
 
   useEffect(() => {
-    fetchUsers();
-  }, []);
+    fetchVolunteers();
+  }, [fetchVolunteers]);
 
   useEffect(() => {
     const load = async () => {
@@ -140,18 +140,18 @@ const VolunteerTaskEdit = () => {
     navigate("/apps/volunteer-tasks");
   };
 
-  const userOptions =
-    users?.map((u: any) => ({
+  const volunteerOptions =
+    volunteers?.map((v: any) => ({
       label:
-        u.name ||
-        `${u.first_name || ""} ${u.last_name || ""}`.trim() ||
-        u.email ||
-        u.id,
-      value: u.id,
+        `${v.first_name || ""} ${v.last_name || ""}`.trim() +
+        (v.volunteer_code ? ` (${v.volunteer_code})` : "") ||
+        v.email ||
+        `Volunteer #${v.id}`,
+      value: v.user_id ? Number(v.user_id) : Number(v.id),
     })) || [];
 
   const fieldsWithOptions = editFields.map((f: any) =>
-    f.key === "user_id" ? { ...f, options: userOptions } : f,
+    f.key === "user_id" ? { ...f, options: volunteerOptions } : f,
   );
 
   return (

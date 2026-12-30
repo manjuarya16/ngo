@@ -14,9 +14,17 @@ const ModuleAccessRoute = ({
   const { user } = useAuthStore();
   const moduleAccess = useModuleAccess(moduleKey);
 
-  // If no user, let PrivateRoute handle it
-  if (!user) {
+  // Check if there's any session at all (regular user OR super admin session)
+  const hasSuperAdminSession = !!sessionStorage.getItem("super_admin_session");
+
+  // If no user AND no super admin session, let PrivateRoute handle it
+  if (!user && !hasSuperAdminSession) {
     return <Component {...rest} />;
+  }
+
+  // While access is still loading, render a spinner or nothing (avoid flash)
+  if (moduleAccess.loading) {
+    return null;
   }
 
   // Check if user has view permission for this module

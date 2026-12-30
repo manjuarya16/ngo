@@ -49,6 +49,12 @@ const VolunteerMasterAdd = () => {
   }, []);
 
   useEffect(() => {
+    if (typeParam && !id) {
+      setMasterType(typeParam);
+    }
+  }, [typeParam, id]);
+
+  useEffect(() => {
     if (id && volunteerMasters.length > 0) {
       const existing = volunteerMasters.find((m) => m.id === Number(id));
       if (existing) {
@@ -62,7 +68,7 @@ const VolunteerMasterAdd = () => {
   const handleNameChange = (val: string) => {
     const clean = sanitizeAlpha(val);
     setName(clean);
-    setNameError(clean.trim() ? "" : "Name is required");
+    setNameError(clean.trim() ? "" : "Option Name is required");
   };
 
   const handleSave = async (e: React.FormEvent) => {
@@ -71,17 +77,19 @@ const VolunteerMasterAdd = () => {
     let finalMasterType = masterType;
     let finalName = name.trim();
 
-    if (masterType === "custom") {
+    if (masterType === "custom" && !id) {
       if (!customMasterName.trim()) {
         setNameError("Main Category Name is required");
         return;
       }
+      if (!finalName) {
+        setNameError("Option Name is required");
+        return;
+      }
       finalMasterType = sanitizeSlug(customMasterName.trim());
-      // Auto-fill the required first option with the same string
-      finalName = customMasterName.trim();
     } else {
       if (!finalName) {
-        setNameError("Name is required");
+        setNameError("Option Name is required");
         return;
       }
     }
@@ -96,7 +104,7 @@ const VolunteerMasterAdd = () => {
           is_active: isActive,
         });
         await handleSuccessResponse("Volunteer Master", "updated", null);
-        navigate("/apps/volunteer-master");
+        navigate(`/apps/volunteer-master?type=${encodeURIComponent(finalMasterType)}`);
       } else {
         await addVolunteerMaster({
           master_type: finalMasterType,
@@ -104,7 +112,7 @@ const VolunteerMasterAdd = () => {
           is_active: isActive,
         });
         await handleSuccessResponse("Volunteer Master", "created", null);
-        navigate("/apps/volunteer-master");
+        navigate(`/apps/volunteer-master?type=${encodeURIComponent(finalMasterType)}`);
       }
     } catch (error) {
       handleErrorResponse("Volunteer Master", id ? "update" : "add", error);
@@ -167,6 +175,9 @@ const VolunteerMasterAdd = () => {
                             {config.label}
                           </option>
                         ))}
+                        {!id && (
+                          <option value="custom">+ Create New Custom Category</option>
+                        )}
                       </select>
                       {!!id && (
                         <div className="absolute right-10 top-1/2 -translate-y-1/2 text-xs text-gray-400">
@@ -187,40 +198,42 @@ const VolunteerMasterAdd = () => {
                         value={customMasterName}
                         onChange={(e) => setCustomMasterName(e.target.value)}
                         className="form-input w-full rounded-lg border-primary/30 focus:border-primary focus:ring-primary bg-white dark:bg-slate-900 px-4 py-2.5"
-                        placeholder="e.g. Favorite Food, Shift Pref..."
+                        placeholder="e.g. Special Skills, Certifications, Shift Types..."
                       />
                       <p className="text-xs text-slate-500 mt-2">
-                        This will create a brand new Main Category grouping for the item below.
+                        This will create a new Main Category grouping on the listing page.
                       </p>
                     </div>
                   )}
 
-                  {/* Name Field - Hidden when creating a brand new custom category */}
-                  {!(masterType === "custom" && !id) && (
-                    <div>
-                      <label className="mb-2 block text-sm font-medium text-slate-700 dark:text-slate-300">
-                        {masterType === "custom" && !id ? "First Option Name" : "Option Name"}{" "}
-                        <span className="text-red-500">*</span>
-                      </label>
-                      <input
-                        type="text"
-                        value={name}
-                        onKeyDown={blockNonAlpha}
-                        onChange={(e) => handleNameChange(e.target.value)}
-                        className={`form-input w-full rounded-lg px-4 py-2.5 transition-colors ${
-                          nameError 
-                            ? "border-red-500 focus:border-red-500 focus:ring-red-500" 
-                            : "border-gray-300 dark:border-gray-700 focus:border-primary focus:ring-primary bg-white dark:bg-slate-900"
-                        }`}
-                        placeholder="e.g. Corporate volunteer, IT Support..."
-                      />
-                      {nameError && (
-                        <p className="mt-2 text-sm text-red-500 flex items-center">
-                          <i className="mgc_close_circle_line mr-1" /> {nameError}
-                        </p>
-                      )}
-                    </div>
-                  )}
+                  {/* Option Name Field */}
+                  <div>
+                    <label className="mb-2 block text-sm font-medium text-slate-700 dark:text-slate-300">
+                      {masterType === "custom" && !id ? "First Option Name" : "Option Name"}{" "}
+                      <span className="text-red-500">*</span>
+                    </label>
+                    <input
+                      type="text"
+                      value={name}
+                      onKeyDown={blockNonAlpha}
+                      onChange={(e) => handleNameChange(e.target.value)}
+                      className={`form-input w-full rounded-lg px-4 py-2.5 transition-colors ${
+                        nameError 
+                          ? "border-red-500 focus:border-red-500 focus:ring-red-500" 
+                          : "border-gray-300 dark:border-gray-700 focus:border-primary focus:ring-primary bg-white dark:bg-slate-900"
+                      }`}
+                      placeholder={
+                        masterType === "custom" 
+                          ? "e.g. First sub-option under this category..."
+                          : "e.g. Option name..."
+                      }
+                    />
+                    {nameError && (
+                      <p className="mt-2 text-sm text-red-500 flex items-center">
+                        <i className="mgc_close_circle_line mr-1" /> {nameError}
+                      </p>
+                    )}
+                  </div>
 
                   {/* Active Toggle Field */}
                   <div>

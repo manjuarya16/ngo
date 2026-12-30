@@ -68,8 +68,8 @@ export const commonAPI = {
   }) => {
     return API.post("/common/upload/base64/store", payload);
   },
-  getPublicBranding: async () => {
-    return API.get("/organization/public/branding");
+  getPublicBranding: async (slug?: string) => {
+    return API.get("/organization/public/branding", { params: { slug } });
   },
   getNextUserId: async () => {
     return API.get(`/user/next-id`);

@@ -102,12 +102,12 @@ const AssetsDashboard = () => {
   const kpi = data?.kpi;
 
   const categoryChart = useMemo<ApexOptions>(() => baseChart({
-    colors: [C.primary],
-    plotOptions: { bar: { borderRadius: 4, horizontal: true, barHeight: "55%", distributed: false } },
+    colors: [C.primary, C.success],
+    plotOptions: { bar: { borderRadius: 4, horizontal: true, barHeight: "65%", distributed: false } },
     xaxis: { categories: (data?.by_category ?? []).map(i => i.label), labels: { formatter: v => fmtNumber(v) } },
     yaxis: { labels: { maxWidth: 160 } },
-    legend: { show: false },
-    tooltip: { y: { formatter: v => `${fmtNumber(v)} items` } },
+    legend: { position: "top", labels: { colors: C.muted } },
+    tooltip: { y: { formatter: (v, { seriesIndex }) => `${fmtNumber(v)} ${seriesIndex === 0 ? "types" : "units"}` } },
   }), [data?.by_category]);
 
   const conditionChart = useMemo<ApexOptions>(() => baseChart({
@@ -138,6 +138,8 @@ const AssetsDashboard = () => {
       tooltip: { y: { formatter: v => `${fmtNumber(v)} units` } },
     });
   }, [data?.top_assets_movement]);
+
+  const recentAssetsList: AssetsDashboardRecentItem[] = data?.recent_items ?? (data as any)?.recent_assets ?? [];
 
   if (error) {
     return (
@@ -180,11 +182,14 @@ const AssetsDashboard = () => {
         {/* Category & Condition */}
         <SectionHead eyebrow="Inventory" title="Asset categories & condition" desc="Quantity breakdown by category and physical condition of registered assets." />
         <div className="dn-grid-2">
-          <Panel title="Asset Quantity by Category" sub="Dynamically aggregated categories as configured in Asset Master" badge={<Stamp>actual</Stamp>}>
+          <Panel title="Asset Breakdown by Category" sub="Registered asset items and current in-stock quantity by category" badge={<Stamp>actual</Stamp>}>
             {loading ? <Skel h="h-[300px]" /> : (data?.by_category ?? []).length ? (
               <ReactApexChart
                 options={categoryChart}
-                series={[{ name: "Quantity", data: (data?.by_category ?? []).map(i => toNumber(i.amount)) }]}
+                series={[
+                  { name: "Item Types", data: (data?.by_category ?? []).map(i => toNumber(i.count)) },
+                  { name: "Current Stock", data: (data?.by_category ?? []).map(i => toNumber(i.amount)) },
+                ]}
                 type="bar" height={320} />
             ) : <div className="dn-empty">No category data recorded.</div>}
           </Panel>
@@ -226,13 +231,13 @@ const AssetsDashboard = () => {
         {/* Register & Ledger */}
         <div className="dn-divider-label">Asset register &amp; ledger</div>
         <div className="dn-grid-2">
-          <Panel title="Recent Asset Registrations" sub="Latest 10 additions to the NGO asset register" badge={<Stamp>{`${fmtNumber((data?.recent_items ?? []).length)} records`}</Stamp>}>
+          <Panel title="Recent Asset Registrations" sub="Latest 10 additions to the NGO asset register" badge={<Stamp>{`${fmtNumber(recentAssetsList.length)} records`}</Stamp>}>
             <div className="dn-table-scroll">
               <table className="dn-reg-table">
                 <thead><tr><th>Code</th><th>Asset Name</th><th>Category</th><th className="num">Qty</th><th>Condition</th><th>Status</th></tr></thead>
                 <tbody>
                   {loading ? <tr><td colSpan={6}><Skel /></td></tr>
-                    : (data?.recent_items ?? []).length ? (data?.recent_items ?? []).map((row: AssetsDashboardRecentItem) => (
+                    : recentAssetsList.length ? recentAssetsList.map((row: AssetsDashboardRecentItem) => (
                       <tr key={row.id}>
                         <td className="mono">{row.code}</td>
                         <td>

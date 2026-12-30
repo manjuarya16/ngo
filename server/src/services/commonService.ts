@@ -368,25 +368,41 @@ const uploadBase64File = async (req: Request, res: Response): Promise<void> => {
       buffer = Buffer.from(content, "base64");
     }
 
-    // validate mime type using magic bytes
+    // validate mime type using magic bytes with fallback to data URL header or extension
+    let mime = "";
     try {
       const ft = await fileTypeFromBuffer(buffer);
-      const mime = ft?.mime || "";
-      const allowedMimes = [
-        "application/pdf",
-        "application/msword",
-        "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-      ];
-      if (!(mime.startsWith("image/") || allowedMimes.includes(mime))) {
-        res
-          .status(HttpStatusCodes.UNSUPPORTED_MEDIA_TYPE)
-          .json({ status: "error", message: "Only image files, PDFs, and Word documents are allowed" });
-        return;
-      }
+      mime = ft?.mime || "";
     } catch (e) {
+      // ignore buffer parsing errors, fallback below
+    }
+
+    if (!mime && content.startsWith("data:")) {
+      const match = content.match(/^data:([^;]+);/);
+      if (match) mime = match[1];
+    }
+
+    if (!mime && filename) {
+      const ext = path.extname(filename).toLowerCase();
+      if ([".jpg", ".jpeg"].includes(ext)) mime = "image/jpeg";
+      else if (ext === ".png") mime = "image/png";
+      else if (ext === ".gif") mime = "image/gif";
+      else if (ext === ".webp") mime = "image/webp";
+      else if (ext === ".svg") mime = "image/svg+xml";
+      else if (ext === ".pdf") mime = "application/pdf";
+      else if (ext === ".doc") mime = "application/msword";
+      else if (ext === ".docx") mime = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+    }
+
+    const allowedMimes = [
+      "application/pdf",
+      "application/msword",
+      "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+    ];
+    if (!(mime.startsWith("image/") || allowedMimes.includes(mime))) {
       res
-        .status(HttpStatusCodes.BAD_REQUEST)
-        .json({ status: "error", message: "Unable to validate file type" });
+        .status(HttpStatusCodes.UNSUPPORTED_MEDIA_TYPE)
+        .json({ status: "error", message: "Only image files, PDFs, and Word documents are allowed" });
       return;
     }
 
@@ -516,25 +532,40 @@ const uploadBase64ToDb = async (req: Request, res: Response): Promise<void> => {
       buffer = Buffer.from(content, "base64");
     }
 
+    let mime = "";
     try {
       const ft = await fileTypeFromBuffer(buffer);
-      const mime = ft?.mime || "";
-      const allowedMimes = [
-        "application/pdf",
-        "application/msword",
-        "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-      ];
-      if (!(mime.startsWith("image/") || allowedMimes.includes(mime))) {
-        res.status(HttpStatusCodes.UNSUPPORTED_MEDIA_TYPE).json({
-          status: "error",
-          message: "Only image files, PDFs, and Word documents are allowed",
-        });
-        return;
-      }
+      mime = ft?.mime || "";
     } catch (e) {
-      res.status(HttpStatusCodes.BAD_REQUEST).json({
+      // ignore buffer parsing errors, fallback below
+    }
+
+    if (!mime && content.startsWith("data:")) {
+      const match = content.match(/^data:([^;]+);/);
+      if (match) mime = match[1];
+    }
+
+    if (!mime && filename) {
+      const ext = path.extname(filename).toLowerCase();
+      if ([".jpg", ".jpeg"].includes(ext)) mime = "image/jpeg";
+      else if (ext === ".png") mime = "image/png";
+      else if (ext === ".gif") mime = "image/gif";
+      else if (ext === ".webp") mime = "image/webp";
+      else if (ext === ".svg") mime = "image/svg+xml";
+      else if (ext === ".pdf") mime = "application/pdf";
+      else if (ext === ".doc") mime = "application/msword";
+      else if (ext === ".docx") mime = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+    }
+
+    const allowedMimes = [
+      "application/pdf",
+      "application/msword",
+      "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+    ];
+    if (!(mime.startsWith("image/") || allowedMimes.includes(mime))) {
+      res.status(HttpStatusCodes.UNSUPPORTED_MEDIA_TYPE).json({
         status: "error",
-        message: "Unable to validate file type",
+        message: "Only image files, PDFs, and Word documents are allowed",
       });
       return;
     }

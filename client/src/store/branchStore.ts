@@ -37,14 +37,20 @@ const useBranchStore = create<BranchState>((set, get) => ({
     }
   },
 
-  getBranches: async () => {
-    if (get().branches.length > 0) return;
-    if (_branchesFlight) return _branchesFlight;
+  getBranches: async (force = false) => {
+    if (!force && get().branches.length > 0) return;
+    if (_branchesFlight && !force) return _branchesFlight;
     set({ loading: true, error: null });
     _branchesFlight = (async () => {
       try {
         const response = await API.get("/branch/");
-        const all = response.data.data || [];
+        const raw: any[] = response.data.data || [];
+        // Normalize: coerce id to number, default null status to true
+        const all = raw.map((b) => ({
+          ...b,
+          id: Number(b.id),
+          status: b.status ?? true,
+        }));
         set({ branches: all, mainBranch: all.find((b: any) => b.is_main == true || b.is_main === "true") ?? null, loading: false });
       } catch (error) {
         set({ error, loading: false });
@@ -66,8 +72,17 @@ const useBranchStore = create<BranchState>((set, get) => ({
 
       const response = await API.post("/branch/add", data);
 
+      // Normalize the new branch: coerce id to number, default null status to true
+      const newBranch = response.data.data
+        ? {
+            ...response.data.data,
+            id: Number(response.data.data.id),
+            status: response.data.data.status ?? true,
+          }
+        : null;
+
       set((state) => ({
-        branches: [...state.branches, response.data.data],
+        branches: newBranch ? [...state.branches, newBranch] : state.branches,
         loading: false,
       }));
 

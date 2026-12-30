@@ -2,6 +2,7 @@ import pino from "pino";
 import type { Request, Response } from "express";
 import type { PoolClient } from "pg";
 import pool from "@src/db/db";
+import { getActiveOrganizationId } from "../common/util/tenantHelper";
 import type {
   BeneficiaryDetails,
   FamilyDetails,
@@ -11,9 +12,10 @@ import type {
 import HttpStatusCodes from "@src/common/constants/HttpStatusCodes";
 const logger = pino();
 
-// Server-side beneficiary code generator - generates sequential codes like BEN0001, BEN0002, etc.
+// Server-side beneficiary code generator - generates sequential codes like BEN0001, BEN0002, etc. per organization
 const generateBeneficiaryCode = async (
   connection?: PoolClient,
+  orgId?: number | null,
 ): Promise<string> => {
   let client = connection;
   let shouldRelease = false;
@@ -24,9 +26,10 @@ const generateBeneficiaryCode = async (
       client = await pool.connect();
       shouldRelease = true;
     }
-    // Get the next beneficiary code from PostgreSQL function
+    // Get the next beneficiary code from PostgreSQL function scoped to organization
     const result = await client.query(
-      "SELECT public.get_next_beneficiary_code() AS beneficiary_code",
+      "SELECT public.get_next_beneficiary_code($1::bigint) AS beneficiary_code",
+      [orgId ?? null],
     );
 
     const beneficiaryCode = result.rows[0]?.beneficiary_code;
@@ -82,6 +85,26 @@ const resolveBeneficiaryUuid = async (
   return result.rows[0]?.id ?? null;
 };
 
+const resolveBeneficiaryNumericId = async (
+  connection: PoolClient,
+  beneficiaryIdOrUuid: string | number,
+): Promise<number | null> => {
+  const raw = String(beneficiaryIdOrUuid).trim();
+  if (/^[0-9]+$/.test(raw)) {
+    return Number(raw);
+  }
+  if (isUuid(raw)) {
+    const result = await connection.query(
+      "SELECT beneficiary_id FROM public.beneficiaries WHERE id = $1::uuid LIMIT 1",
+      [raw],
+    );
+    return result.rows[0]?.beneficiary_id
+      ? Number(result.rows[0].beneficiary_id)
+      : null;
+  }
+  return null;
+};
+
 const validateBeneficiaryExists = async (
   connection: PoolClient,
   beneficiaryId: string | number,
@@ -97,9 +120,12 @@ const getBeneficiaries = async (req: Request, res: Response): Promise<void> => {
   try {
     connection = await pool.connect();
 
+    const orgId = getActiveOrganizationId(req);
+
     // Return a lightweight list including both uuid `id` and numeric `beneficiary_id`
     const result = await connection.query(
-      `SELECT * FROM public.get_beneficiaries_list()`,
+      `SELECT * FROM public.get_beneficiaries_list($1)`,
+      [orgId]
     );
 
     res.status(HttpStatusCodes.OK).json({
@@ -475,11 +501,12 @@ const getOutcomeSuccessRate = async (req: Request, res: Response): Promise<void>
   let connection: PoolClient | undefined;
   try {
     connection = await pool.connect();
+    const orgId = getActiveOrganizationId(req);
     
     // Calculate outcome success rate grouped by program_activity
     // success is when status = 'active' or 'completed'
-    const query = `SELECT * FROM public.fn_get_outcome_success_rate()`;
-    const result = await connection.query(query);
+    const query = `SELECT * FROM public.fn_get_outcome_success_rate($1::bigint)`;
+    const result = await connection.query(query, [orgId]);
     
     const data = result.rows.map(row => {
       const total = parseInt(row.total, 10);
@@ -566,11 +593,12 @@ const addBeneficiary = async (req: Request, res: Response): Promise<void> => {
     connection = await pool.connect();
 
     const beneficiary: BeneficiaryDetails = req.body;
+    const orgId = getActiveOrganizationId(req);
 
     if (beneficiary.mobile_no && String(beneficiary.mobile_no).trim() !== "") {
       const existingQuery = await connection.query(
-        "SELECT * FROM public.check_beneficiary_mobile_exists($1::varchar)",
-        [String(beneficiary.mobile_no).trim()],
+        "SELECT * FROM public.check_beneficiary_mobile_exists($1::varchar, NULL, $2::bigint)",
+        [String(beneficiary.mobile_no).trim(), orgId],
       );
       if (existingQuery.rows.length > 0) {
         res.status(HttpStatusCodes.BAD_REQUEST).json({
@@ -587,20 +615,21 @@ const addBeneficiary = async (req: Request, res: Response): Promise<void> => {
       beneficiary.beneficiary_code === null ||
       String(beneficiary.beneficiary_code).trim() === ""
     ) {
-      beneficiary.beneficiary_code = await generateBeneficiaryCode(connection);
+      beneficiary.beneficiary_code = await generateBeneficiaryCode(connection, orgId);
     }
 
     const query = `
-      SELECT public.add_beneficiary(
-        $1::varchar,$2::varchar(255),$3::varchar,$4::varchar,$5::varchar,$6::date,
-        $7::bigint,$8::bigint,$9::bigint,$10::varchar(255),
-        $11::bigint,$12::varchar(255),$13::varchar(255),$14::varchar,$15::bigint,
-        $16::bigint,$17::varchar,$18::varchar,$19::varchar,$20::varchar,
-        $21::varchar(255),$22::varchar(255),$23::varchar,$24::varchar,$25::bigint,
+      SELECT * FROM public.add_beneficiary(
+        $1::varchar,$2::text,$3::varchar,$4::varchar,$5::varchar,$6::date,
+        $7::bigint,$8::bigint,$9::bigint,$10::text,
+        $11::bigint,$12::text,$13::text,$14::text,$15::bigint,
+        $16::bigint,$17::text,$18::varchar,$19::varchar,$20::varchar,
+        $21::text,$22::text,$23::text,$24::text,$25::bigint,
         $26::bigint,$27::varchar,$28::numeric,$29::numeric,$30::boolean,
         $31::varchar,$32::varchar,$33::varchar,$34::varchar,$35::numeric,
         $36::bigint,$37::bigint,$38::varchar,
-        $39::bigint,$40::varchar,$41::date,$42::bigint
+        $39::bigint,$40::varchar,$41::date,$42::bigint,
+        $43::bigint
       )
     `;
 
@@ -649,11 +678,20 @@ const addBeneficiary = async (req: Request, res: Response): Promise<void> => {
       beneficiary.organization_type
         ? Number(beneficiary.organization_type)
         : null,
+      orgId,
     ]);
 
     // Try to return created beneficiary identifier or row
     const created =
       result && result.rows && result.rows[0] ? result.rows[0] : null;
+
+    // Set the organization_id on the newly created beneficiary using unique id (UUID) if needed as safety net
+    if (orgId !== null && created?.id) {
+      await connection.query(
+        "SELECT public.fn_assign_organization('beneficiaries', $1::text, $2::bigint, 'id')",
+        [created.id, orgId]
+      );
+    }
 
     res.status(HttpStatusCodes.OK).json({
       success: true,
@@ -684,16 +722,35 @@ const updateBeneficiary = async (
     dbClient = await pool.connect();
 
     const beneficiaryData: BeneficiaryDetails = req.body;
+    const orgId = getActiveOrganizationId(req);
+
+    // Resolve numeric beneficiary_id (whether client passed numeric ID or UUID in beneficiary_id or id)
+    const rawId = beneficiaryData.beneficiary_id || (beneficiaryData as any).id;
+    let numericBeneficiaryId: number | null = null;
+    if (rawId) {
+      numericBeneficiaryId = await resolveBeneficiaryNumericId(dbClient, rawId);
+    }
+
+    if (!numericBeneficiaryId) {
+      res.status(HttpStatusCodes.BAD_REQUEST).json({
+        success: false,
+        message: "Invalid beneficiary identifier for update.",
+      });
+      return;
+    }
+
+    beneficiaryData.beneficiary_id = numericBeneficiaryId;
 
     if (
       beneficiaryData.mobile_no &&
       String(beneficiaryData.mobile_no).trim() !== ""
     ) {
       const existingQuery = await dbClient.query(
-        "SELECT * FROM public.check_beneficiary_mobile_exists($1::varchar, $2::bigint)",
+        "SELECT * FROM public.check_beneficiary_mobile_exists($1::varchar, $2::bigint, $3::bigint)",
         [
           String(beneficiaryData.mobile_no).trim(),
-          Number(beneficiaryData.beneficiary_id),
+          numericBeneficiaryId,
+          orgId,
         ],
       );
       if (existingQuery.rows.length > 0) {
@@ -714,36 +771,31 @@ const updateBeneficiary = async (
     ) {
       // attempt to fetch existing code by beneficiary_id if available
       try {
-        if (beneficiaryData.beneficiary_id) {
-          const existing = await dbClient.query(
-            "SELECT public.get_beneficiary_code_by_id($1) AS beneficiary_code",
-            [Number(beneficiaryData.beneficiary_id)],
-          );
+        const existing = await dbClient.query(
+          "SELECT public.get_beneficiary_code_by_id($1) AS beneficiary_code",
+          [numericBeneficiaryId],
+        );
 
-          const existingCode = existing.rows?.[0]?.beneficiary_code;
-          if (existingCode) {
-            beneficiaryData.beneficiary_code = existingCode;
-          } else {
-            beneficiaryData.beneficiary_code =
-              await generateBeneficiaryCode(dbClient);
-          }
+        const existingCode = existing.rows?.[0]?.beneficiary_code;
+        if (existingCode) {
+          beneficiaryData.beneficiary_code = existingCode;
         } else {
           beneficiaryData.beneficiary_code =
-            await generateBeneficiaryCode(dbClient);
+            await generateBeneficiaryCode(dbClient, orgId);
         }
       } catch (e) {
         // fallback to generated code on any error
         beneficiaryData.beneficiary_code =
-          await generateBeneficiaryCode(dbClient);
+          await generateBeneficiaryCode(dbClient, orgId);
       }
     }
 
     const updateBeneficiaryQuery = `
       SELECT public.update_beneficiary(
-        $1::bigint,$2::varchar,$3::varchar,$4::varchar,$5::varchar,$6::varchar,$7::date,
-        $8::bigint,$9::bigint,$10::bigint,$11::varchar,$12::bigint,$13::varchar,$14::varchar(255),$15::varchar,
-        $16::bigint,$17::bigint,$18::varchar,$19::varchar,$20::varchar,$21::varchar,$22::varchar(255),
-        $23::varchar(255),$24::varchar,$25::varchar,$26::bigint,$27::bigint,$28::varchar,$29::numeric,
+        $1::bigint,$2::varchar,$3::text,$4::varchar,$5::varchar,$6::varchar,$7::date,
+        $8::bigint,$9::bigint,$10::bigint,$11::text,$12::bigint,$13::text,$14::text,$15::text,
+        $16::bigint,$17::bigint,$18::text,$19::varchar,$20::varchar,$21::varchar,$22::text,
+        $23::text,$24::text,$25::text,$26::bigint,$27::bigint,$28::varchar,$29::numeric,
         $30::numeric,$31::boolean,$32::varchar,$33::varchar,$34::varchar,$35::varchar,$36::numeric,
         $37::bigint,$38::bigint,$39::varchar,
         $40::bigint,$41::varchar,$42::date,$43::bigint
@@ -1717,8 +1769,8 @@ const createDocumentDetails = async (
 
     const query = `
       SELECT * FROM public.insert_beneficiary_document(
-        $1::bigint,$2::varchar(255),$3::varchar(255),$4::varchar(255),$5::varchar(255),$6::integer,
-        $7::varchar(255),$8::varchar(255),$9::varchar(255),$10::varchar(255),$11::integer,$12::varchar(255)
+        $1::bigint,$2::text,$3::text,$4::text,$5::text,$6::integer,
+        $7::text,$8::text,$9::text,$10::text,$11::integer,$12::text
       )
     `;
 
@@ -1947,8 +1999,8 @@ const updateDocumentDetails = async (
 
     const query = `
       SELECT * FROM public.update_beneficiary_document(
-        $1::bigint,$2::bigint,$3::varchar(255),$4::varchar(255),$5::varchar(255),$6::varchar(255),
-        $7::integer,$8::varchar(255),$9::varchar(255),$10::varchar(255),$11::varchar(255),$12::integer,$13::varchar(255)
+        $1::bigint,$2::bigint,$3::text,$4::text,$5::text,$6::text,
+        $7::integer,$8::text,$9::text,$10::text,$11::text,$12::integer,$13::text
       )
     `;
 
@@ -2064,12 +2116,22 @@ const getTotalProgramEnrollments = async (
   let connection: PoolClient | undefined;
   try {
     connection = await pool.connect();
+    const orgId = getActiveOrganizationId(req);
     
     // Get total count of all enrollments
-    const result = await connection.query("SELECT COUNT(*) FROM public.project_beneficiaries");
+    const result = await connection.query(
+      `SELECT COUNT(*) 
+       FROM public.project_beneficiaries pb 
+       LEFT JOIN public.projects p ON pb.project_id = p.project_id
+       WHERE ($1::bigint IS NULL OR p.organization_id = $1::bigint OR pb.organization_id = $1::bigint)`,
+      [orgId]
+    );
     
     // Get all records for trend/dashboard use
-    const allRecordsResult = await connection.query(`SELECT * FROM public.fn_get_all_program_enrollments()`);
+    const allRecordsResult = await connection.query(
+      `SELECT * FROM public.fn_get_all_program_enrollments($1::bigint)`,
+      [orgId]
+    );
 
     res.status(HttpStatusCodes.OK).json({ 
       success: true, 
@@ -2330,12 +2392,14 @@ const getBeneficiariesPaginated = async (
     const status = req.query.status || "All";
 
     connection = await pool.connect();
+    const orgId = getActiveOrganizationId(req);
+
     const result = await connection.query(
-      `SELECT * FROM public.get_beneficiaries_list_paginated($1, $2, $3, $4)`,
-      [limit, offset, search, status],
+      `SELECT * FROM public.get_beneficiaries_list_paginated($1, $2, $3, $4, $5)`,
+      [limit, offset, search, status, orgId],
     );
-    const countQuery = `SELECT * FROM public.fn_get_beneficiaries_status_count($1::text)`;
-    const countResult = await connection.query(countQuery, [search]);
+    const countQuery = `SELECT * FROM public.fn_get_beneficiaries_status_count($1::text, $2::bigint)`;
+    const countResult = await connection.query(countQuery, [search, orgId]);
     
     let active_count = 0;
     let inactive_count = 0;
@@ -2378,10 +2442,12 @@ const getAgeBandStats = async (
   let connection: PoolClient | undefined;
   try {
     connection = await pool.connect();
+    const orgId = getActiveOrganizationId(req);
 
     // Call the procedural function — returns rows of (band_label, band_count)
     const result = await connection.query(
-      `SELECT * FROM public.fn_get_beneficiary_age_band_stats()`
+      `SELECT * FROM public.fn_get_beneficiary_age_band_stats($1::bigint)`,
+      [orgId],
     );
 
     // The function returns one row per age band, ordered 0-10 → 51+

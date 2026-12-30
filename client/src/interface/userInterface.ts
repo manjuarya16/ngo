@@ -85,6 +85,7 @@ export interface UserStore {
     per_page?: number,
     force?: boolean,
     excludeRole?: number | string | null,
+    isSuperAdminMode?: boolean,
   ) => Promise<UsersResponse | void>;
   fetchUserById: (id: number, force?: boolean) => Promise<void>;
   addUser: (userData: any) => Promise<any>;

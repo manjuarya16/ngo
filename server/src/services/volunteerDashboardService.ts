@@ -4,6 +4,7 @@ import type { PoolClient } from "pg";
 
 import pool from "@src/db/db";
 import HttpStatusCodes from "@src/common/constants/HttpStatusCodes";
+import { getActiveOrganizationId } from "@src/common/util/tenantHelper";
 
 const logger = pino();
 
@@ -20,6 +21,8 @@ export const getVolunteerDashboardData = async (
     const currentUser = (req as any).user;
     const userBranchId = currentUser?.branch_id ? Number(currentUser.branch_id) : null;
     const branchFilter = userBranchId ? `AND u.branch_id = ${userBranchId}` : "";
+    const orgId = getActiveOrganizationId(req);
+    const orgFilter = orgId !== null ? `AND v.organization_id = ${orgId}` : "";
 
     const dbRes = await connection.query(`
       SELECT
@@ -43,7 +46,7 @@ export const getVolunteerDashboardData = async (
           SELECT v.*, regexp_replace(trim(lower(v.status)), '[^a-z0-9]+', '_', 'g') AS status_normalized
           FROM public.volunteers v
           LEFT JOIN public.users u ON v.user_id = u.id
-          WHERE v.is_deleted = false AND v.status IS NOT NULL ${branchFilter}
+          WHERE v.is_deleted = false AND v.status IS NOT NULL ${branchFilter} ${orgFilter}
         ) v
       ) volunteers_stats
       CROSS JOIN (
@@ -58,7 +61,7 @@ export const getVolunteerDashboardData = async (
         LEFT JOIN public.users u ON v.user_id = u.id
         WHERE a.is_deleted = false AND v.is_deleted = false AND v.status IS NOT NULL
           AND DATE_TRUNC('month', a.attendance_date) = DATE_TRUNC('month', CURRENT_DATE)
-          ${branchFilter}
+          ${branchFilter} ${orgFilter}
       ) attendance_stats
       CROSS JOIN (
         SELECT
@@ -67,7 +70,7 @@ export const getVolunteerDashboardData = async (
         FROM public.volunteer_leaves l
         JOIN public.volunteers v ON l.user_id = v.user_id
         LEFT JOIN public.users u ON v.user_id = u.id
-        WHERE l.is_deleted = false AND v.is_deleted = false AND v.status IS NOT NULL ${branchFilter}
+        WHERE l.is_deleted = false AND v.is_deleted = false AND v.status IS NOT NULL ${branchFilter} ${orgFilter}
       ) leaves_stats
       CROSS JOIN (
         SELECT
@@ -77,7 +80,7 @@ export const getVolunteerDashboardData = async (
         FROM public.volunteer_salaries s
         JOIN public.volunteers v ON s.user_id = v.user_id
         LEFT JOIN public.users u ON v.user_id = u.id
-        WHERE s.is_deleted = false AND v.is_deleted = false AND v.status IS NOT NULL ${branchFilter}
+        WHERE s.is_deleted = false AND v.is_deleted = false AND v.status IS NOT NULL ${branchFilter} ${orgFilter}
       ) payroll_stats
       CROSS JOIN (
         SELECT
@@ -88,7 +91,7 @@ export const getVolunteerDashboardData = async (
         FROM public.volunteer_task_management t
         JOIN public.volunteers v ON t.assigned_to_user_id = v.user_id
         LEFT JOIN public.users u ON v.user_id = u.id
-        WHERE t.is_deleted = false AND v.is_deleted = false AND v.status IS NOT NULL ${branchFilter}
+        WHERE t.is_deleted = false AND v.is_deleted = false AND v.status IS NOT NULL ${branchFilter} ${orgFilter}
       ) tasks_stats
       CROSS JOIN (
         SELECT
@@ -107,7 +110,7 @@ export const getVolunteerDashboardData = async (
             SELECT v.id, v.created_at
             FROM public.volunteers v
             LEFT JOIN public.users u ON v.user_id = u.id
-            WHERE v.is_deleted = false AND v.status IS NOT NULL ${branchFilter}
+            WHERE v.is_deleted = false AND v.status IS NOT NULL ${branchFilter} ${orgFilter}
           ) v ON v.created_at >= months.month_start AND v.created_at < months.month_end
           GROUP BY month_start
           ORDER BY month_start

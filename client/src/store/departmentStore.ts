@@ -13,9 +13,9 @@ export const useDepartmentStore = create<DepartmentStore>((set, get) => ({
   error: null,
   selectedDepartment: null,
 
-  fetchDepartments: async () => {
-    if (get().departments.length > 0) return;
-    if (_departmentsFlight) return _departmentsFlight;
+  fetchDepartments: async (force = false) => {
+    if (!force && get().departments.length > 0) return;
+    if (_departmentsFlight && !force) return _departmentsFlight;
     set({ loading: true });
     _departmentsFlight = (async () => {
       try {

@@ -1,12 +1,16 @@
 import { z } from "zod";
 
 const optionalString = z.preprocess(
-  (value) => (value === "" || value === null ? undefined : value),
+  (value) => (value === "" || value === null || value === undefined ? undefined : String(value)),
   z.string().optional(),
 );
 
 const optionalDateString = z.preprocess(
-  (value) => (value === "" || value === null ? undefined : value),
+  (value) => {
+    if (value === "" || value === null || value === undefined) return undefined;
+    const str = String(value).slice(0, 10);
+    return str === "" ? undefined : str;
+  },
   z
     .string()
     .refine((value) => !Number.isNaN(Date.parse(value)), {
@@ -18,8 +22,8 @@ const optionalDateString = z.preprocess(
 const optionalBudgetNumber = z.preprocess(
   (value) => {
     if (value === "" || value === null || value === undefined) return undefined;
-    if (typeof value === "string") return Number(value);
-    return value;
+    const num = Number(value);
+    return Number.isNaN(num) ? undefined : num;
   },
   z
     .number()
@@ -27,6 +31,12 @@ const optionalBudgetNumber = z.preprocess(
     .max(999999999, { message: "Budget value is too large" })
     .optional(),
 );
+
+const optionalPositiveInt = z.preprocess((value) => {
+  if (value === "" || value === null || value === undefined) return undefined;
+  const num = Number(value);
+  return Number.isNaN(num) || num <= 0 ? undefined : Math.floor(num);
+}, z.number().int().positive().optional());
 
 export const projectDetailsSchema = z
   .object({
@@ -55,25 +65,13 @@ export const projectDetailsSchema = z
       .string()
       .max(2000, "Description must not exceed 2000 characters")
       .optional(),
-    state_id: z.preprocess((value) => {
-      if (value === "" || value === null || value === undefined)
-        return undefined;
-      return Number(value);
-    }, z.number().int().positive().optional()),
-    city_id: z.preprocess((value) => {
-      if (value === "" || value === null || value === undefined)
-        return undefined;
-      return Number(value);
-    }, z.number().int().positive().optional()),
+    state_id: optionalPositiveInt,
+    city_id: optionalPositiveInt,
     start_date: optionalDateString,
     end_date: optionalDateString,
     budget: optionalBudgetNumber,
     organization_id: optionalString,
-    address_id: z.preprocess((value) => {
-      if (value === "" || value === null || value === undefined)
-        return undefined;
-      return Number(value);
-    }, z.number().int().positive().optional()),
+    address_id: optionalPositiveInt,
   })
   .superRefine((data, ctx) => {
     const today = new Date().toISOString().slice(0, 10);

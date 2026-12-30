@@ -10,7 +10,7 @@ import {
 } from "@/utils/swalAlert";
 
 import { API } from "@/config";
-import { useUserStore } from "@/store";
+import { useVolunteerStore } from "@/store";
 import { editFields } from "../Edit/fields";
 import { FormField } from "../Edit/data";
 
@@ -50,7 +50,7 @@ const validateTaskDates = (data: any) => {
 
 const VolunteerTaskCreate = () => {
   const navigate = useNavigate();
-  const { fetchUsers, users } = useUserStore();
+  const { fetchVolunteers, volunteers } = useVolunteerStore();
 
   const [formData, setFormData] = useState<any>({
     user_id: "",
@@ -67,8 +67,8 @@ const VolunteerTaskCreate = () => {
   const [errors, setErrors] = useState<Record<string, string>>({});
 
   useEffect(() => {
-    fetchUsers();
-  }, []);
+    fetchVolunteers();
+  }, [fetchVolunteers]);
 
   const handleChange = (e: React.ChangeEvent<any>) => {
     const { name, value, type } = e.target;
@@ -113,20 +113,20 @@ const VolunteerTaskCreate = () => {
     navigate("/apps/volunteer-tasks");
   };
 
-  // Map users to options for dropdown
-  const userOptions =
-    users?.map((u: any) => ({
+  // Map only volunteers to options for dropdown
+  const volunteerOptions =
+    volunteers?.map((v: any) => ({
       label:
-        u.name ||
-        `${u.first_name || ""} ${u.last_name || ""}`.trim() ||
-        u.email ||
-        u.id,
-      value: u.id,
+        `${v.first_name || ""} ${v.last_name || ""}`.trim() +
+        (v.volunteer_code ? ` (${v.volunteer_code})` : "") ||
+        v.email ||
+        `Volunteer #${v.id}`,
+      value: v.user_id ? Number(v.user_id) : Number(v.id),
     })) || [];
 
   // attach options to editFields copy
   const fieldsWithOptions = editFields.map((f: any) =>
-    f.key === "user_id" ? { ...f, options: userOptions } : f,
+    f.key === "user_id" ? { ...f, options: volunteerOptions } : f,
   );
 
   return (

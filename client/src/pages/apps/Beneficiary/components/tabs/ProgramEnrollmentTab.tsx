@@ -66,7 +66,7 @@ const ProgramForm = ({
   const statusError = errors?.status;
 
   return (
-    <div className="border rounded-lg p-4 bg-slate-50 dark:bg-slate-800/40">
+    <div className="border border-gray-200 dark:border-gray-700 rounded-lg p-4 bg-white dark:bg-gray-800">
       <div className="flex justify-between items-center mb-3">
         <h4 className="font-medium text-sm">Program Enrollment</h4>
         <button
@@ -253,7 +253,7 @@ const ProgramForm = ({
           type="button"
           title="Cancel enrollment"
           onClick={onCancel}
-          className="btn bg-slate-100 text-slate-600"
+          className="btn bg-white dark:bg-gray-700 text-gray-700 dark:text-gray-200 border border-gray-300 dark:border-gray-600"
         >
           Cancel
         </button>
@@ -420,7 +420,7 @@ const ProgramEnrollmentTab = ({
       {enrollments.length > 0 && (
         <div className="overflow-x-auto mb-6">
           <table className="w-full text-sm">
-            <thead className="bg-slate-50">
+            <thead className="bg-transparent border-b border-gray-200 dark:border-gray-700">
               <tr>
                 {[
                   "#",

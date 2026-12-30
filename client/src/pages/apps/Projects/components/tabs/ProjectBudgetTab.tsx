@@ -30,9 +30,15 @@ const APPROVED_BY_OPTIONS = [
   { label: "Director", value: "Director" },
 ];
 
+const FUND_SOURCE_OPTIONS = [
+  { label: "Project Reserved Fund", value: "Project Reserved Fund" },
+  { label: "General Fund", value: "General Fund" },
+];
+
 const emptyExpense = (): ProjectExpense => ({
   expense_date: today(),
   amount: "",
+  fund_source: "Project Reserved Fund",
 });
 
 const validateText = (val: string): string | null => {
@@ -163,6 +169,13 @@ const ExpenseForm = ({
         />
         {paidToError && <p className="text-red-500 text-xs mt-1">{paidToError}</p>}
       </div>
+      <SelectField
+        label="Fund Source"
+        value={draft.fund_source || "Project Reserved Fund"}
+        options={FUND_SOURCE_OPTIONS}
+        placeholder="Select fund source"
+        onChange={(value) => onChange({ fund_source: value })}
+      />
       <SelectField
         label="Payment Mode"
         value={draft.payment_mode}
@@ -361,7 +374,7 @@ const ProjectBudgetTab = ({
           <table className="w-full divide-y divide-slate-200 dark:divide-slate-700 text-sm">
             <thead className="bg-slate-50 dark:bg-slate-800">
               <tr>
-                {["#", "Category", "Description", "Amount", "Date", "Paid To", "Payment Mode", "Invoice No", "Approved By", "Actions"].map((h) => (
+                {["#", "Category", "Fund Source", "Description", "Amount", "Date", "Paid To", "Payment Mode", "Invoice No", "Approved By", "Actions"].map((h) => (
                   <th key={h} className="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-300">
                     {h}
                   </th>
@@ -383,6 +396,16 @@ const ProjectBudgetTab = ({
                         </div>
                         <span>{expense.expense_category || "—"}</span>
                       </div>
+                    </td>
+                    <td className="px-4 py-3">
+                      <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold ${
+                        expense.fund_source === "General Fund"
+                          ? "bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800"
+                          : "bg-purple-50 text-purple-700 border border-purple-200 dark:bg-purple-950/40 dark:text-purple-300 dark:border-purple-800"
+                      }`}>
+                        <i className={`text-xs ${expense.fund_source === "General Fund" ? "mgc_bank_card_line" : "mgc_projector_2_line"}`} />
+                        {expense.fund_source || "Project Reserved Fund"}
+                      </span>
                     </td>
                     <td className="px-4 py-3 text-slate-600 dark:text-slate-300 truncate max-w-[150px]" title={expense.description || ""}>
                       {expense.description || "—"}

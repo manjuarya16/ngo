@@ -32,6 +32,19 @@ const showNotification = (
   console.log(`[${type.toUpperCase()}] ${message}`);
 };
 
+const getSubdomain = (): string | undefined => {
+  if (typeof window === "undefined") return undefined;
+  const hostname = window.location.hostname;
+  const parts = hostname.split(".");
+  if (parts.length <= 1 || (parts.length === 2 && parts[1] === "localhost")) {
+    if (parts.length === 2 && parts[1] === "localhost") {
+      return parts[0];
+    }
+    return undefined;
+  }
+  return parts[0];
+};
+
 let isSetup = false;
 
 /**
@@ -45,8 +58,19 @@ export default function setupAxiosInterceptors(apiInstance?: any) {
   // REQUEST INTERCEPTOR - Add Authorization Token
   const attachToken = (config: any) => {
     try {
-      // Get token from sessionStorage or cookie
-      let token = sessionStorage.getItem("token");
+      const isSuperAdminRoute = typeof window !== "undefined" && window.location.pathname.startsWith("/admin");
+      const isImpersonating = typeof window !== "undefined" && sessionStorage.getItem("impersonation_active") === "true";
+
+      // Priority 1: On /admin/* without impersonation, use super_admin_session token
+      let token: string | null = null;
+      if (isSuperAdminRoute && !isImpersonating) {
+        token = sessionStorage.getItem("super_admin_session");
+      }
+
+      // Priority 2: Get tenant token from sessionStorage or cookie
+      if (!token) {
+        token = sessionStorage.getItem("token");
+      }
 
       if (!token) {
         token = getTokenFromCookie();
@@ -66,12 +90,17 @@ export default function setupAxiosInterceptors(apiInstance?: any) {
         }
       }
 
+      if (!token && !isImpersonating) {
+        token = sessionStorage.getItem("super_admin_session");
+      }
+
       // Validate token is not expired
       if (token && isTokenExpired(token)) {
         console.warn("Token expired, clearing from storage");
         sessionStorage.removeItem("token");
         localStorage.removeItem("token");
         document.cookie = "authToken=; path=/; max-age=0";
+        document.cookie = "token=; path=/; max-age=0";
         token = null;
       }
 
@@ -85,6 +114,16 @@ export default function setupAxiosInterceptors(apiInstance?: any) {
       // Add standard headers
       config.headers["Content-Type"] =
         config.headers["Content-Type"] || "application/json";
+
+      const subdomain = getSubdomain() || sessionStorage.getItem("impersonated_org_slug") || undefined;
+      if (subdomain) {
+        config.headers["X-Organization-Slug"] = subdomain;
+      }
+
+      const selectedOrgId = sessionStorage.getItem("selected_organization_id");
+      if (selectedOrgId) {
+        config.headers["X-Selected-Organization-Id"] = selectedOrgId;
+      }
 
       return config;
     } catch (error) {
@@ -102,8 +141,6 @@ export default function setupAxiosInterceptors(apiInstance?: any) {
   const handleResponseError = (error: any) => {
     if (!error || !error.response) {
       console.error("Network error:", error?.message);
-  //  showNotification("Network error. Please check your connection.", "error");
-  //     return Promise.reject(error);
       error.response = {
         status: 500,
         statusText: "Internal Server Error",
@@ -114,8 +151,18 @@ export default function setupAxiosInterceptors(apiInstance?: any) {
     const status = error.response.status;
     const errorMessage =
       error.response.data?.message || error.response.statusText;
+    const isSuperAdminRoute = typeof window !== "undefined" && window.location.pathname.startsWith("/admin");
+    const hasSuperAdminSession = typeof window !== "undefined" && !!sessionStorage.getItem("super_admin_session");
 
-    // 401 UNAUTHORIZED - Token Invalid/Expired
+    // If on /admin/* route, NEVER trigger /auth/login redirects or wipe tenant storage
+    if (isSuperAdminRoute) {
+      if (status === 401 && !error.config?.url?.includes("/admin/login")) {
+        console.warn("401 Unauthorized on Super Admin route");
+      }
+      return Promise.reject(error);
+    }
+
+    // 401 UNAUTHORIZED - Token Invalid/Expired (Tenant portal only)
     if (status === 401) {
       console.warn("401 Unauthorized - Invalid or expired token");
       // Clear all auth data
@@ -145,7 +192,6 @@ export default function setupAxiosInterceptors(apiInstance?: any) {
             console.warn("Error dispatching unauthorized event:", e);
           }
 
-          // Redirect using multiple methods for reliability
           try {
             window.location.replace(loginPath);
           } catch (e) {
@@ -161,18 +207,44 @@ export default function setupAxiosInterceptors(apiInstance?: any) {
       return Promise.reject(error);
     }
 
-    // 403 FORBIDDEN - User Not Authorized
+    // 403 FORBIDDEN - User Not Authorized / Account Inactive / Subscription Expired
     if (status === 403) {
+      const isSubExpired = error.response.data?.subscription_expired === true;
+      if (isSubExpired) {
+        console.warn("403 Forbidden - Subscription expired, guiding to /subscription");
+        if (typeof window !== "undefined" && window.location.pathname !== "/subscription") {
+          window.location.href = "/subscription";
+        }
+        return Promise.reject(error);
+      }
+
       console.warn("403 Forbidden - User not authorized for this resource");
-      showNotification(
-        "You don't have permission to access this resource",
-        "warning",
-      );
-      // Dispatch event for app-level handling
+      
+      // Clear all auth data
       try {
-        window.dispatchEvent(new CustomEvent("forbidden"));
+        sessionStorage.removeItem("token");
+        localStorage.removeItem("token");
+        localStorage.removeItem("auth-store");
+        document.cookie = "authToken=; path=/; max-age=0";
       } catch (e) {
-        console.warn("Error dispatching forbidden event:", e);
+        console.warn("Error clearing token:", e);
+      }
+
+      showNotification(
+        errorMessage || "You don't have permission to access this resource",
+        "error",
+      );
+
+      // Redirect to login
+      if (typeof window !== "undefined") {
+        const loginPath = "/auth/login";
+        if (window.location.pathname !== loginPath) {
+          try {
+            window.location.replace(loginPath);
+          } catch (e) {
+            window.location.href = loginPath;
+          }
+        }
       }
 
       return Promise.reject(error);

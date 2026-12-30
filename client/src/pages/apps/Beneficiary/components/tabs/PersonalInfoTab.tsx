@@ -198,7 +198,7 @@ const PersonalInfoTab: React.FC<PersonalInfoTabProps> = ({
                 className={`form-input w-full ${errors.first_name ? "border-red-500" : ""}`}
                 value={data.first_name}
                 onKeyDown={(e) => {
-                  if (e.key === " " || e.key === "Tab") e.preventDefault();
+                  if (e.key === " ") e.preventDefault();
                 }}
                 onPaste={(e) => {
                   const text = e.clipboardData?.getData("text") || "";
@@ -221,7 +221,7 @@ const PersonalInfoTab: React.FC<PersonalInfoTabProps> = ({
                 className={`form-input w-full ${errors.middle_name ? "border-red-500" : ""}`}
                 value={data.middle_name || ""}
                 onKeyDown={(e) => {
-                  if (e.key === " " || e.key === "Tab") e.preventDefault();
+                  if (e.key === " ") e.preventDefault();
                 }}
                 onPaste={(e) => {
                   const text = e.clipboardData?.getData("text") || "";
@@ -243,7 +243,7 @@ const PersonalInfoTab: React.FC<PersonalInfoTabProps> = ({
                 className={`form-input w-full ${errors.last_name ? "border-red-500" : ""}`}
                 value={data.last_name}
                 onKeyDown={(e) => {
-                  if (e.key === " " || e.key === "Tab") e.preventDefault();
+                  if (e.key === " ") e.preventDefault();
                 }}
                 onPaste={(e) => {
                   const text = e.clipboardData?.getData("text") || "";

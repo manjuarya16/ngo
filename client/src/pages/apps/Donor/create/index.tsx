@@ -444,47 +444,52 @@ const DonorCreate = () => {
       breadCrumbItems={["Home", "Donors", breadcrumbName]}
       isFetching={isFetching}
     >
-      {/* Tab navigation */}
-      <div className="card mt-6 mb-4">
-        <div className="flex border-b border-gray-200 dark:border-gray-700 overflow-x-auto">
-          {visibleTabs.map((tab) => (
-            <button
-              key={tab.id}
-              onClick={() => setActiveTab(tab.id)}
-              className={`flex items-center gap-2 px-5 py-3.5 border-b-2 text-sm font-medium whitespace-nowrap transition-colors ${
-                activeTab === tab.id
-                  ? "border-primary text-primary"
-                  : "border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300"
-              }`}
-            >
-              <i className={`${tab.icon} text-base`} />
-              {tab.label}
-            </button>
-          ))}
+      {/* Tab navigation card */}
+      <div className="bg-white dark:bg-gray-800 rounded-xl border border-gray-200/80 dark:border-gray-700 shadow-sm overflow-hidden mt-6 mb-6">
+        <div className="flex border-b border-gray-200/80 dark:border-gray-700 px-6 pt-3 bg-gray-50/50 dark:bg-gray-900/30 gap-1 overflow-x-auto">
+          {visibleTabs.map((tab) => {
+            const isCurrent = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setActiveTab(tab.id)}
+                className={`flex items-center gap-2 px-4 py-3 text-xs sm:text-sm font-semibold border-b-2 transition-all rounded-t-xl relative whitespace-nowrap ${
+                  isCurrent
+                    ? "border-primary text-primary bg-white dark:bg-gray-800 shadow-2xs -mb-px"
+                    : "border-transparent text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white"
+                }`}
+              >
+                <i className={`${tab.icon} text-base`} />
+                <span>{tab.label}</span>
+              </button>
+            );
+          })}
         </div>
       </div>
 
       {/* Tab content */}
-      <form onSubmit={(e) => e.preventDefault()}>
+      <form onSubmit={(e) => e.preventDefault()} className="space-y-6 pb-10">
         {renderTab()}
 
         {/* Actions bar */}
-        <div className="flex justify-between items-center bg-white dark:bg-gray-900 p-4 rounded-lg shadow-sm border border-gray-200 dark:border-gray-800 mt-4">
+        <div className="flex justify-between items-center bg-white dark:bg-gray-800 p-6 rounded-xl shadow-sm border border-gray-200/80 dark:border-gray-700 mt-6">
           <button
             type="button"
             onClick={() => navigate("/apps/donor")}
-            className="inline-flex items-center rounded-md border border-transparent bg-gray-400 px-4 py-2 text-sm font-medium text-white shadow-sm hover:bg-gray-500"
+            className="px-6 py-2.5 rounded-xl border border-gray-300 dark:border-gray-600 text-sm font-semibold text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-gray-700 transition shadow-2xs"
           >
-            Close
+            Cancel
           </button>
-          <div className="flex gap-2">
+          <div className="flex items-center gap-3">
             {activeTab > 0 && (
               <button
                 type="button"
                 onClick={() => setActiveTab((t) => t - 1)}
-                className="inline-flex items-center rounded-md border border-transparent bg-gray-400 px-4 py-2 text-sm font-medium text-white shadow-sm hover:bg-gray-500"
+                className="px-5 py-2.5 rounded-xl border border-gray-300 dark:border-gray-600 text-sm font-semibold text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-gray-700 transition shadow-2xs flex items-center gap-1.5"
               >
-                Previous
+                <i className="mgc_arrow_left_line text-base" />
+                <span>Previous</span>
               </button>
             )}
             {activeTab < visibleTabs.length - 1 ? (
@@ -492,18 +497,26 @@ const DonorCreate = () => {
                 type="button"
                 onClick={handleSaveAndNext}
                 disabled={isSubmitting}
-                className="inline-flex items-center rounded-md border border-transparent bg-green-500 px-4 py-2 text-sm font-medium text-white shadow-sm hover:bg-green-600 disabled:opacity-50 flex gap-1"
+                className="px-8 py-2.5 rounded-xl text-sm font-semibold text-white bg-primary hover:bg-primary/90 transition shadow-sm disabled:opacity-60 flex items-center gap-2"
               >
-                Save & Next <i className="mgc_arrow_right_line" />
+                {isSubmitting && (
+                  <div className="animate-spin rounded-full h-4 w-4 border-2 border-white border-t-transparent"></div>
+                )}
+                <span>Save & Next</span>
+                <i className="mgc_arrow_right_line text-base" />
               </button>
             ) : (
               <button
                 type="button"
                 onClick={() => handleSave(true)}
                 disabled={isSubmitting}
-                className="inline-flex items-center rounded-md border border-transparent bg-green-500 px-4 py-2 text-sm font-medium text-white shadow-sm hover:bg-green-600 disabled:opacity-50 flex gap-1"
+                className="px-8 py-2.5 rounded-xl text-sm font-semibold text-white bg-primary hover:bg-primary/90 transition shadow-sm disabled:opacity-60 flex items-center gap-2"
               >
-                <i className="mgc_save_line" /> Save
+                {isSubmitting && (
+                  <div className="animate-spin rounded-full h-4 w-4 border-2 border-white border-t-transparent"></div>
+                )}
+                <i className="mgc_save_line text-base" />
+                <span>Save Changes</span>
               </button>
             )}
           </div>

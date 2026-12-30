@@ -13,6 +13,7 @@ import NotificationDropdown from "./NotificationDropDown";
 import ProfileDropDown from "./ProfileDropDown";
 import PageBreadcrumb from "./PageBreadcrumb";
 import Preloader from "./Preloader";
+import { PaginationControls } from "./PaginationControls";
 
 export {
   VerticalForm,
@@ -30,5 +31,6 @@ export {
   ProfileDropDown,
   PageBreadcrumb,
   Preloader,
+  PaginationControls,
 };
-export * from './PaginationControls';
+export * from "./PaginationControls";

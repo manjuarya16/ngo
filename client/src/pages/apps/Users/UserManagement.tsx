@@ -3,9 +3,10 @@ import { useNavigate } from "react-router-dom";
 import useUserStore from "@/store/userStore";
 import useBranchStore from "@/store/branchStore";
 import useRoleStore from "@/store/roleStore";
+import useAdminUserStore from "@/store/adminUserStore";
 import { useDepartmentStore } from "@/store";
 import { useAuthorization } from "@/hooks/useAuthorization";
-import { PageBreadcrumb } from "@/components";
+import { PageBreadcrumb, PaginationControls } from "@/components";
 import { handleErrorResponse, handleSuccessResponse } from "@/utils/swalAlert";
 import useModuleAccess from "@/hooks/useModuleAccess";
 
@@ -21,128 +22,43 @@ const paginateRows = <T,>(rows: T[], page: number) => {
   };
 };
 
-const PaginationControls = ({
-  currentPage,
-  totalPages,
-  startIndex,
-  totalItems,
-  onPageChange,
-}: {
-  currentPage: number;
-  totalPages: number;
-  startIndex: number;
-  totalItems: number;
-  onPageChange: (p: number) => void;
-}) => {
-  if (totalPages <= 1) return null;
-  const getPageNumbers = (current: number, total: number) => {
-    const delta = 1,
-      range = [],
-      rangeWithDots: (number | string)[] = [];
-    let l: number | undefined;
-    for (let i = 1; i <= total; i++) {
-      if (
-        i === 1 ||
-        i === total ||
-        (i >= current - delta && i <= current + delta)
-      )
-        range.push(i);
-    }
-    for (const i of range) {
-      if (l) {
-        if (i - l === 2) rangeWithDots.push(l + 1);
-        else if (i - l > 2) rangeWithDots.push("...");
-      }
-      rangeWithDots.push(i);
-      l = i;
-    }
-    return rangeWithDots;
-  };
-  return (
-    <div className="flex justify-end items-center p-4">
-      <div className="flex gap-2">
-        <button
-          onClick={() => onPageChange(Math.max(1, currentPage - 1))}
-          disabled={currentPage === 1}
-          className="btn btn-sm"
-        >
-          Previous
-        </button>
-        {getPageNumbers(currentPage, totalPages).map((page, idx) =>
-          page === "..." ? (
-            <span
-              key={`dots-${idx}`}
-              className="px-2 py-1 text-gray-500 self-center"
-            >
-              ...
-            </span>
-          ) : (
-            <button
-              key={page}
-              onClick={() => onPageChange(page as number)}
-              className={`btn btn-sm ${currentPage === page ? "bg-blue-600 text-white" : "bg-gray-200 dark:bg-gray-700"}`}
-            >
-              {page}
-            </button>
-          ),
-        )}
-        <button
-          onClick={() => onPageChange(Math.min(totalPages, currentPage + 1))}
-          disabled={currentPage === totalPages}
-          className="btn btn-sm"
-        >
-          Next
-        </button>
-      </div>
-    </div>
-  );
-};
-
-export const UserManagement: React.FC = () => {
+export const UserManagement: React.FC<{ isSuperAdminMode?: boolean }> = ({ isSuperAdminMode = false }) => {
   const navigate = useNavigate();
   const { user: currentUser } = useAuthorization();
-  const { can_add, can_update, can_delete } = useModuleAccess("users");
-  const { users, loading, deleteUser, fetchUsers } = useUserStore();
-  const { branches } = useBranchStore();
-  const { roles } = useRoleStore();
+  const { can_add, can_update, can_delete } = useModuleAccess(
+    isSuperAdminMode ? "admin-users" : "users"
+  );
+  const { users, loading, deleteUser, fetchUsers, updateUser } = useUserStore();
+  const { sendPasswordReset, updateUserStatus, impersonateUser } = useAdminUserStore();
+
+  const { branches, getBranches } = useBranchStore();
+  const { roles, fetchRoles: fetchAllRoles } = useRoleStore();
   const { departments, fetchDepartments } = useDepartmentStore();
+
   const activeRoles = React.useMemo(
     () => (roles || []).filter((r) => r.status !== false),
     [roles],
   );
+
   const [pendingRole, setPendingRole] = React.useState<string>("all");
+  const [pendingBranch, setPendingBranch] = React.useState<string>("all");
   const [pendingSearchUser, setPendingSearchUser] = React.useState<string>("");
   const [pendingDateFrom, setPendingDateFrom] = React.useState<string>("");
   const [pendingDateTo, setPendingDateTo] = React.useState<string>("");
   const [activeRole, setActiveRole] = React.useState<string>("all");
+  const [activeBranch, setActiveBranch] = React.useState<string>("all");
   const [activeSearchUser, setActiveSearchUser] = React.useState<string>("");
   const [activeDateFrom, setActiveDateFrom] = React.useState<string>("");
   const [activeDateTo, setActiveDateTo] = React.useState<string>("");
   const [currentPage, setCurrentPage] = useState(1);
 
-  const childrenMap = useMemo(() => {
-    const m: Record<string, number[]> = {};
-    (activeRoles || []).forEach((r) => {
-      const pid = r.parent_role_id ? String(r.parent_role_id) : "__root";
-      if (!m[pid]) m[pid] = [];
-      m[pid].push(r.id);
-    });
-    return m;
-  }, [roles]);
+  const branchMap = useMemo(() => {
+    return new Map((branches || []).map((b) => [Number(b.id), b.name]));
+  }, [branches]);
 
-  const collectDescendants = (startId?: number | null) => {
-    if (!startId) return [] as number[];
-    const out: number[] = [];
-    const stack = [startId];
-    while (stack.length) {
-      const cur = stack.pop();
-      if (cur === undefined) continue;
-      out.push(cur);
-      const kids = childrenMap[String(cur)];
-      if (kids && kids.length) stack.push(...kids);
-    }
-    return out;
-  };
+  const departmentMap = useMemo(() => {
+    return new Map((departments || []).map((d) => [Number(d.id), d.name]));
+  }, [departments]);
 
   const volunteerRoleIds = useMemo(() => {
     return new Set(
@@ -155,36 +71,28 @@ export const UserManagement: React.FC = () => {
             !name.includes("cordinator")
           );
         })
-        .map((r) => r.id),
+        .map((r) => String(r.id)),
     );
   }, [roles]);
 
-  const allowedRoleIds = useMemo(() => {
-    if (!currentUser) return [] as number[];
-    const currRole = activeRoles.find((r) => r.id === currentUser.role_id);
-    if (currRole && String(currRole.name).toLowerCase() === "admin")
-      return (roles || []).map((r) => r.id);
-    if (!currentUser.role_id) return [] as number[];
-    return collectDescendants(currentUser.role_id);
-  }, [currentUser, roles, childrenMap]);
-
   const allowedUsers = useMemo(() => {
     if (!currentUser) return [] as any[];
-    const currRole = activeRoles.find((r) => r.id === currentUser.role_id);
-    const baseList =
-      currRole && String(currRole.name).toLowerCase() === "admin"
-        ? users
-        : !currentUser.role_id
-          ? users.filter((u) => u.id === currentUser.id)
-          : (users || []).filter(
-            (u) =>
-              u.id === currentUser.id ||
-              (u.role_id && new Set(allowedRoleIds).has(u.role_id)),
-          );
-    return baseList.filter(
-      (u) => u.role_id == null || !volunteerRoleIds.has(u.role_id),
-    );
-  }, [users, currentUser, roles, allowedRoleIds, volunteerRoleIds]);
+    return (users || []).filter((u: any) => {
+      if (u.role_id && volunteerRoleIds.has(String(u.role_id))) return false;
+      const matchedRole = roles.find((r) => String(r.id) === String(u.role_id));
+      const roleName = String(
+        u.role_name || u.role || matchedRole?.name || "",
+      ).toLowerCase();
+      if (
+        roleName.includes("volunteer") &&
+        !roleName.includes("coordinator") &&
+        !roleName.includes("cordinator")
+      ) {
+        return false;
+      }
+      return true;
+    });
+  }, [users, currentUser, volunteerRoleIds, roles]);
 
   const stats = useMemo(
     () => ({
@@ -192,20 +100,22 @@ export const UserManagement: React.FC = () => {
       active: allowedUsers.filter(
         (u) => u && (u.status === true || Number(u.status) === 1),
       ).length,
-      inactive: allowedUsers.filter(
-        (u) => u && (u.status === false || Number(u.status) === 0),
-      ).length,
+      rolesCount: (roles || []).filter((r) => !volunteerRoleIds.has(String(r.id))).length,
+      departmentsCount: (departments || []).length,
     }),
-    [allowedUsers],
+    [allowedUsers, roles, departments, volunteerRoleIds],
   );
 
   useEffect(() => {
-    const force = useUserStore.getState().users.length === 0;
+    useUserStore.setState({ users: [] });
+    
     Promise.all([
+      getBranches(),
       fetchDepartments(),
-      fetchUsers(1, 99999, force),
-    ]).then(([, payload]) => {
-      if ((payload as any)?.rows) setCurrentPage(1);
+      fetchAllRoles(true, isSuperAdminMode),
+      fetchUsers(1, 99999, true, null, isSuperAdminMode),
+    ]).then(([, , , payload]) => {
+      if ((payload as any)?.rows || (payload as any)?.length) setCurrentPage(1);
     }).catch(() => { });
   }, []);
 
@@ -218,43 +128,20 @@ export const UserManagement: React.FC = () => {
     }
   };
 
-  const buildRoleTree = (flatRoles: any[]) => {
-    const byId: Record<number, any> = {};
-    flatRoles.forEach((r) => (byId[r.id] = { ...r, children: [] }));
-    const roots: any[] = [];
-    flatRoles.forEach((r) => {
-      const parentId = (r as any).parent_role_id;
-      if (parentId && byId[parentId]) byId[parentId].children.push(byId[r.id]);
-      else roots.push(byId[r.id]);
-    });
-    return roots;
-  };
-
-  const flattenWithDepth = (nodes: any[], depth = 0, out: any[] = []) => {
-    for (const n of nodes) {
-      out.push({ ...n, __depth: depth });
-      if (Array.isArray(n.children) && n.children.length)
-        flattenWithDepth(n.children, depth + 1, out);
-    }
-    return out;
-  };
-
-  const allowedRoleIdSet = useMemo(
-    () => new Set(allowedRoleIds.map(String)),
-    [allowedRoleIds],
-  );
+  const getInitials = (name: string) =>
+    name
+      ? name
+        .split(" ")
+        .map((n) => n[0])
+        .join("")
+        .toUpperCase()
+        .slice(0, 2)
+      : "?";
 
   const flattenedRoles = React.useMemo(() => {
-    if (!currentUser) return [];
-    const currRole = roles.find((r) => r.id === currentUser.role_id);
-    let list = activeRoles || [];
-    // Hide all volunteer roles from the role selector.
-    list = list.filter((r) => !volunteerRoleIds.has(r.id));
-    if (!(currRole && String(currRole.name).toLowerCase() === "admin")) {
-      list = list.filter((r) => allowedRoleIdSet.has(String(r.id)));
-    }
+    let list = (activeRoles || []).filter((r) => !volunteerRoleIds.has(String(r.id)));
     return [...list].sort((a, b) => (a.name || "").localeCompare(b.name || ""));
-  }, [roles, currentUser, allowedRoleIdSet, volunteerRoleIds]);
+  }, [activeRoles, volunteerRoleIds]);
 
   React.useEffect(() => {
     if (pendingRole === "all" || pendingRole === "__unassigned") return;
@@ -267,6 +154,11 @@ export const UserManagement: React.FC = () => {
     if (activeRole === "__unassigned") list = list.filter((u) => !u.role_id);
     else if (activeRole !== "all")
       list = list.filter((u) => String(u.role_id) === activeRole);
+
+    if (activeBranch !== "all") {
+      list = list.filter((u) => String(u.branch_id) === activeBranch);
+    }
+
     if (activeSearchUser.trim()) {
       const q = activeSearchUser.trim().toLowerCase();
       list = list.filter(
@@ -288,45 +180,32 @@ export const UserManagement: React.FC = () => {
         return cd && cd <= activeDateTo;
       });
     }
-    // Show only active users (status true)
-    list = list.filter(
-      (u) => u && (u.status === true || Number(u.status) === 1),
-    );
+    // We shouldn't filter out suspended users in Super Admin Mode so we can see and activate them
+    if (!isSuperAdminMode) {
+      list = list.filter(
+        (u) => u && (u.status === true || Number(u.status) === 1),
+      );
+    }
     return [...list].sort((a, b) => b.id - a.id);
   }, [
     allowedUsers,
     activeRole,
+    activeBranch,
     activeSearchUser,
     activeDateFrom,
     activeDateTo,
+    isSuperAdminMode,
   ]);
 
   const handleSearchClick = () => {
     setActiveRole(pendingRole);
+    setActiveBranch(pendingBranch);
     setActiveSearchUser(pendingSearchUser);
     setActiveDateFrom(pendingDateFrom);
     setActiveDateTo(pendingDateTo);
     setCurrentPage(1);
   };
 
-  const handleResetFilters = () => {
-    setPendingRole("all");
-    setPendingSearchUser("");
-    setPendingDateFrom("");
-    setPendingDateTo("");
-    setActiveRole("all");
-    setActiveSearchUser("");
-    setActiveDateFrom("");
-    setActiveDateTo("");
-    setCurrentPage(1);
-
-    // Restore the complete list as well as clearing the client-side filters.
-    void fetchUsers(1, 99999, true);
-  };
-
-  // For now, we paginate on the client-side using filteredUsers. If needed,
-  // this can be switched to server-driven filtering by passing filters to
-  // `fetchUsers` and storing paged results in the store.
   const pagination = paginateRows(filteredUsers, currentPage);
   const pageUsers = pagination.rows;
 
@@ -338,63 +217,15 @@ export const UserManagement: React.FC = () => {
       String(u.user_id).trim() !== "",
   );
 
-  const roleColors = [
-    "blue",
-    "green",
-    "purple",
-    "orange",
-    "pink",
-    "teal",
-    "indigo",
-    "rose",
-  ];
-  const getRoleColor = (roleId?: number) =>
-    !roleId ? "gray" : roleColors[roleId % roleColors.length];
-  const getInitials = (name: string) =>
-    name
-      ? name
-        .split(" ")
-        .map((n) => n[0])
-        .join("")
-        .toUpperCase()
-        .slice(0, 2)
-      : "?";
-
-  const rolePillClass: Record<string, string> = {
-    blue: "bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300",
-    green:
-      "bg-green-100 text-green-700 dark:bg-green-900/40 dark:text-green-300",
-    purple:
-      "bg-purple-100 text-purple-700 dark:bg-purple-900/40 dark:text-purple-300",
-    orange:
-      "bg-orange-100 text-orange-700 dark:bg-orange-900/40 dark:text-orange-300",
-    pink: "bg-pink-100 text-pink-700 dark:bg-pink-900/40 dark:text-pink-300",
-    teal: "bg-teal-100 text-teal-700 dark:bg-teal-900/40 dark:text-teal-300",
-    indigo:
-      "bg-indigo-100 text-indigo-700 dark:bg-indigo-900/40 dark:text-indigo-300",
-    rose: "bg-rose-100 text-rose-700 dark:bg-rose-900/40 dark:text-rose-300",
-    gray: "bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-300",
-  };
-  const avatarBgClass: Record<string, string> = {
-    blue: "bg-blue-500",
-    green: "bg-green-500",
-    purple: "bg-purple-500",
-    orange: "bg-orange-500",
-    pink: "bg-pink-500",
-    teal: "bg-teal-500",
-    indigo: "bg-indigo-500",
-    rose: "bg-rose-500",
-    gray: "bg-gray-400",
-  };
-
   return (
     <>
       <PageBreadcrumb
         name="User Management"
         title="User Management"
-        breadCrumbItems={["Konrix", "Users"]}
+        breadCrumbItems={["Management", "Users"]}
       />
 
+      {/* Top Cards */}
       <div className="grid lg:grid-cols-3 md:grid-cols-2 grid-cols-1 gap-6 mb-6">
         <div className="card border-b-4 border-blue-500 dark:border-blue-400">
           <div className="p-5">
@@ -434,259 +265,303 @@ export const UserManagement: React.FC = () => {
       </div>
 
       <div className="card">
-        <div className="flex flex-col gap-4 px-6 pt-6 pb-4 border-b border-gray-200 dark:border-gray-700">
-          <div>
+        <div className="p-5 border-b border-gray-200 dark:border-gray-700">
+          <div className="flex flex-wrap items-center justify-between gap-4">
             {can_add && (
               <button
-                onClick={() => navigate("/management/users/create")}
-                className="btn bg-primary/20 text-sm font-medium text-primary hover:text-white hover:bg-primary flex items-center gap-2 whitespace-nowrap"
+                onClick={() => navigate(isSuperAdminMode ? "/admin/users/create" : "/management/users/create")}
+                className="btn btn-primary"
               >
-                <i className="mgc_add_circle_line"></i> Add User
+                <i className="mgc_add_line text-base" />
+                <span>Add User</span>
               </button>
             )}
-          </div>
 
-          <div className="flex flex-wrap items-end justify-start gap-3">
-            <div className="relative min-w-[180px]">
-              <i className="mgc_user_shield_2_line absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 text-sm pointer-events-none"></i>
-              <select
-                value={pendingRole}
-                onChange={(e) => {
-                  setPendingRole(e.target.value);
-                }}
-                className="pl-8 pr-3 py-2 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-sm text-gray-700 dark:text-gray-300 focus:outline-none focus:ring-2 focus:ring-danger/30 focus:border-danger appearance-none cursor-pointer w-full"
-              >
-                <option value="all">
-                  All Roles User ({allowedUsers.length})
-                </option>
-                {flattenedRoles.map((r) => {
-                  const count = allowedUsers.filter(
-                    (u) => String(u.role_id) === String(r.id),
-                  ).length;
-                  return (
-                    <option key={r.id} value={String(r.id)}>
-                      {r.name} ({count})
-                    </option>
-                  );
-                })}
-                {allowedUsers.some((u) => !u.role_id) && (
-                  <option value="__unassigned">
-                    Unassigned ({allowedUsers.filter((u) => !u.role_id).length})
-                  </option>
-                )}
-              </select>
-            </div>
-            <div className="relative min-w-[220px]">
-              <i className="mgc_search_line absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 text-sm pointer-events-none"></i>
-              <input
-                type="text"
-                value={pendingSearchUser}
-                onChange={(e) => setPendingSearchUser(e.target.value)}
-                placeholder="Search user..."
-                className="pl-8 pr-8 py-2 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-sm text-gray-700 dark:text-gray-300 focus:outline-none focus:ring-2 focus:ring-danger/30 focus:border-danger w-full"
-              />
-              {pendingSearchUser && (
-                <button
-                  onClick={() => setPendingSearchUser("")}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 text-xs"
-                >
-                  <i className="mgc_close_line"></i>
-                </button>
+            <div className="flex flex-wrap items-center gap-3 flex-1 justify-end">
+              <div className="relative min-w-[200px] max-w-xs">
+                <i className="mgc_search_line absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 text-sm pointer-events-none" />
+                <input
+                  type="text"
+                  value={pendingSearchUser}
+                  onChange={(e) => setPendingSearchUser(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      handleSearchClick();
+                    }
+                  }}
+                  placeholder="Search name, email, phone..."
+                  className="form-input pl-9 pr-8 text-xs h-9 w-full rounded-lg"
+                />
+              </div>
+
+              {!isSuperAdminMode && (branches || []).length > 0 && (
+                <div className="relative min-w-[150px]">
+                  <select
+                    value={pendingBranch}
+                    onChange={(e) => {
+                      setPendingBranch(e.target.value);
+                      setActiveBranch(e.target.value);
+                      setCurrentPage(1);
+                    }}
+                    className="form-select text-xs h-9 w-full rounded-lg"
+                  >
+                    <option value="all">All Branches</option>
+                    {(branches || []).map((b) => (
+                      <option key={b.id} value={String(b.id)}>{b.name}</option>
+                    ))}
+                  </select>
+                </div>
               )}
+
+              <div className="relative min-w-[160px]">
+                <select
+                  value={pendingRole}
+                  onChange={(e) => {
+                    setPendingRole(e.target.value);
+                    setActiveRole(e.target.value);
+                    setCurrentPage(1);
+                  }}
+                  className="form-select text-xs h-9 w-full rounded-lg"
+                >
+                  <option value="all">All Roles</option>
+                  {flattenedRoles.map((r) => (
+                    <option key={r.id} value={String(r.id)}>{r.name}</option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="flex items-center gap-1.5">
+                <input
+                  type="date"
+                  value={pendingDateFrom}
+                  onChange={(e) => setPendingDateFrom(e.target.value)}
+                  className="form-input text-xs h-9 rounded-lg w-32"
+                />
+                <span className="text-gray-400 text-xs">-</span>
+                <input
+                  type="date"
+                  value={pendingDateTo}
+                  onChange={(e) => setPendingDateTo(e.target.value)}
+                  className="form-input text-xs h-9 rounded-lg w-32"
+                />
+              </div>
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleSearchClick}
+                  className="btn btn-sm btn-light"
+                >
+                  <i className="mgc_search_line text-xs" />
+                  <span>Search</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPendingRole("all");
+                    setActiveRole("all");
+                    setPendingBranch("all");
+                    setActiveBranch("all");
+                    setPendingSearchUser("");
+                    setActiveSearchUser("");
+                    setPendingDateFrom("");
+                    setPendingDateTo("");
+                    setActiveDateFrom("");
+                    setActiveDateTo("");
+                    setCurrentPage(1);
+                  }}
+                  className="btn btn-sm btn-light"
+                >
+                  <i className="mgc_refresh_line text-xs" />
+                  <span>Reset</span>
+                </button>
+              </div>
             </div>
-            
-            <div className="flex flex-col min-w-[140px]">
-              <label className="text-xs text-gray-500 mb-1">From</label>
-              <input
-                type="date"
-                value={pendingDateFrom}
-                onChange={(e) => setPendingDateFrom(e.target.value)}
-                title="From date"
-                placeholder="From date"
-                className="py-2 px-3 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-sm text-gray-700 dark:text-gray-300 focus:outline-none focus:ring-2 focus:ring-danger/30 focus:border-danger w-full"
-              />
-            </div>
-            <div className="flex flex-col min-w-[140px]">
-              <label className="text-xs text-gray-500 mb-1">To</label>
-              <input
-                type="date"
-                value={pendingDateTo}
-                onChange={(e) => setPendingDateTo(e.target.value)}
-                title="To date"
-                placeholder="To date"
-                className="py-2 px-3 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-sm text-gray-700 dark:text-gray-300 focus:outline-none focus:ring-2 focus:ring-danger/30 focus:border-danger w-full"
-              />
-            </div>
-            <button
-              onClick={handleSearchClick}
-              className="btn bg-primary/10 text-primary text-sm px-4 py-2 whitespace-nowrap"
-              title="Search"
-            >
-              <i className="mgc_search_line me-2"></i>Search
-            </button>
-            <button
-              onClick={handleResetFilters}
-              className="btn bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-300 text-sm px-4 py-2 whitespace-nowrap hover:bg-gray-200 dark:hover:bg-gray-600"
-              title="Reset Filters"
-            >
-              <i className="mgc_refresh_line me-2"></i>Reset
-            </button>
           </div>
         </div>
 
         <div className="relative overflow-x-auto">
-          <table className="w-full">
-            <thead className="bg-gray-50 dark:bg-gray-800/60">
-              <tr className="border-b border-gray-200 dark:border-gray-700">
-                <th className="py-3 ps-5 pe-3 text-left text-xs font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400 w-12">
-                  #
-                </th>
+          <table className="w-full text-left">
+            <thead className="bg-gray-50/75 dark:bg-gray-900/50 border-b border-gray-200/80 dark:border-gray-700">
+              <tr>
+                <th className="py-3.5 ps-6 pe-3 text-xs font-semibold uppercase tracking-wider text-gray-500 dark:text-gray-400 w-12">#</th>
                 {showUserIdColumn && (
-                  <th className="px-3 py-3 text-left text-xs font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400">
-                    User ID
-                  </th>
+                  <th className="px-3 py-3.5 text-xs font-semibold uppercase tracking-wider text-gray-500 dark:text-gray-400">User ID</th>
                 )}
-                <th className="px-3 py-3 text-left text-xs font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400">
-                  User
-                </th>
-                <th className="px-3 py-3 text-left text-xs font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400">
-                  Email
-                </th>
-                <th className="px-3 py-3 text-left text-xs font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400">
-                  Phone
-                </th>
-                <th className="px-3 py-3 text-left text-xs font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400">
-                  Role
-                </th>
-
-                <th className="px-3 py-3 text-left text-xs font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400">
-                  Created Date
-                </th>
-                <th className="px-3 py-3 text-center text-xs font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400">
-                  Actions
-                </th>
+                <th className="px-4 py-3.5 text-xs font-semibold uppercase tracking-wider text-gray-500 dark:text-gray-400">User</th>
+                <th className="px-4 py-3.5 text-xs font-semibold uppercase tracking-wider text-gray-500 dark:text-gray-400">Contact</th>
+                <th className="px-4 py-3.5 text-xs font-semibold uppercase tracking-wider text-gray-500 dark:text-gray-400">Role</th>
+                {!isSuperAdminMode && <th className="px-4 py-3.5 text-xs font-semibold uppercase tracking-wider text-gray-500 dark:text-gray-400">Department / Branch</th>}
+                <th className="px-4 py-3.5 text-xs font-semibold uppercase tracking-wider text-gray-500 dark:text-gray-400">Joined Date</th>
+                <th className="px-6 py-3.5 text-right text-xs font-semibold uppercase tracking-wider text-gray-500 dark:text-gray-400">Actions</th>
               </tr>
             </thead>
-            <tbody>
+            <tbody className="divide-y divide-gray-100 dark:divide-gray-700/60 text-sm">
               {loading ? (
                 <tr>
-                  <td
-                    colSpan={showUserIdColumn ? 8 : 7}
-                    className="py-12 text-center"
-                  >
+                  <td colSpan={showUserIdColumn ? (isSuperAdminMode ? 7 : 8) : (isSuperAdminMode ? 6 : 7)} className="py-16 text-center">
                     <div className="flex flex-col items-center gap-2 text-gray-400">
-                      <i className="mgc_loading_4_line text-3xl animate-spin"></i>
-                      <span className="text-sm">Loading users...</span>
+                      <div className="animate-spin rounded-full h-7 w-7 border-2 border-primary border-t-transparent" />
+                      <span className="text-xs font-medium">Loading user records...</span>
                     </div>
                   </td>
                 </tr>
               ) : filteredUsers.length === 0 ? (
                 <tr>
-                  <td
-                    colSpan={showUserIdColumn ? 8 : 7}
-                    className="py-12 text-center"
-                  >
+                  <td colSpan={showUserIdColumn ? (isSuperAdminMode ? 7 : 8) : (isSuperAdminMode ? 6 : 7)} className="py-16 text-center">
                     <div className="flex flex-col items-center gap-2 text-gray-400">
-                      <i className="mgc_user_3_line text-4xl"></i>
-                      <span className="text-sm">No users found</span>
+                      <i className="mgc_user_3_line text-3xl" />
+                      <p className="text-sm font-medium text-gray-500 dark:text-gray-400">No users found</p>
                     </div>
                   </td>
                 </tr>
               ) : (
                 pageUsers.map((user, idx) => {
                   const userRole = roles.find((r) => r.id === user.role_id);
-                  const color = getRoleColor(user.role_id);
+                  const branchName = user.branch_id ? branchMap.get(Number(user.branch_id)) : null;
+                  const deptName = user.department_id ? departmentMap.get(Number(user.department_id)) : null;
                   return (
-                    <tr
-                      key={user.id}
-                      className="border-b border-gray-100 dark:border-gray-700/60 hover:bg-gray-50 dark:hover:bg-gray-800/40 transition-colors"
-                    >
-                      <td className="py-3.5 ps-5 pe-3 text-sm font-semibold text-gray-400 dark:text-gray-500">
-                        {pagination.startIndex + idx + 1}
-                      </td>
+                    <tr key={user.id} className="hover:bg-gray-50/60 dark:hover:bg-gray-700/30 transition-colors">
+                      <td className="py-3.5 ps-6 pe-3 font-medium text-xs text-gray-400">{pagination.startIndex + idx + 1}</td>
                       {showUserIdColumn && (
-                        <td className="px-3 py-3.5 text-sm font-mono text-gray-600 dark:text-gray-400">
-                          {user.user_id !== undefined &&
-                            user.user_id !== null &&
-                            String(user.user_id).trim() !== "" ? (
+                        <td className="px-3 py-3.5">
+                          {user.user_id ? (
+                            <button type="button" onClick={() => navigate(isSuperAdminMode ? `/admin/users/view/${user.id}` : `/management/users/view/${user.id}`)} className="font-mono text-xs font-medium px-2 py-0.5 rounded bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-300 hover:text-primary transition">{`USR-${String(user.user_id)}`}</button>
+                          ) : <span className="text-gray-400 text-xs">-</span>}
+                        </td>
+                      )}
+                      <td className="px-4 py-3.5">
+                        <div className="flex items-center gap-3">
+                          {user.profile_img ? (
+                            <img src={user.profile_img} alt={user.name} className="w-8 h-8 rounded-lg object-cover border border-gray-200 dark:border-gray-700 shrink-0" />
+                          ) : (
+                            <div className="w-8 h-8 rounded-lg bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-300 flex items-center justify-center font-semibold text-xs shrink-0">{getInitials(user.name)}</div>
+                          )}
+                          <div className="min-w-0">
+                            <button type="button" onClick={() => navigate(isSuperAdminMode ? `/admin/users/view/${user.id}` : `/management/users/view/${user.id}`)} className="text-sm font-medium text-gray-900 dark:text-gray-100 hover:text-primary">{user.name}</button>
+                            <span className="block text-xs text-gray-500">{user.email}</span>
+                          </div>
+                        </div>
+                      </td>
+                      <td className="px-4 py-3.5 text-xs text-gray-600 dark:text-gray-300">{user.phone || <span className="text-gray-400">-</span>}</td>
+                      <td className="px-4 py-3.5">
+                        {userRole ? (
+                          <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-300">{userRole.name}</span>
+                        ) : <span className="text-gray-400 text-xs">Unassigned</span>}
+                      </td>
+                      {!isSuperAdminMode && <td className="px-4 py-3.5">
+                        <div className="space-y-0.5 text-xs">
+                          {deptName && <div className="font-medium text-gray-800 dark:text-gray-200">{deptName}</div>}
+                          {branchName && <div className="text-gray-500 dark:text-gray-400">{branchName}</div>}
+                          {!deptName && !branchName && <span className="text-gray-400">-</span>}
+                        </div>
+                      </td>}
+                      <td className="px-4 py-3.5 text-xs text-gray-500 dark:text-gray-400 whitespace-nowrap">
+                        {user.created_at ? new Date(user.created_at).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }) : "-"}
+                      </td>
+                      <td className="px-6 py-3.5 text-right">
+                        <div className="flex items-center justify-end gap-1.5">
+                          {isSuperAdminMode && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => impersonateUser(Number(user.id))}
+                                className="p-1.5 rounded-lg text-amber-600 hover:bg-amber-600 hover:text-white dark:text-amber-400 dark:hover:bg-amber-600 transition inline-flex items-center justify-center"
+                                title="Impersonate User"
+                              >
+                                <i className="mgc_user_3_line text-base" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  navigate(
+                                    isSuperAdminMode
+                                      ? `/admin/users/change-password/${user.id}`
+                                      : `/management/users/change-password/${user.id}`
+                                  )
+                                }
+                                className="p-1.5 rounded-lg text-blue-600 hover:bg-blue-600 hover:text-white dark:text-blue-400 dark:hover:bg-blue-600 transition inline-flex items-center justify-center"
+                                title="Change Password"
+                              >
+                                <i className="mgc_lock_line text-base" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => sendPasswordReset(Number(user.id))}
+                                className="p-1.5 rounded-lg text-purple-600 hover:bg-purple-600 hover:text-white dark:text-purple-400 dark:hover:bg-purple-600 transition inline-flex items-center justify-center"
+                                title="Send Password Reset Email"
+                              >
+                                <i className="mgc_mail_send_line text-base" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  const success = await updateUserStatus(
+                                    Number(user.id),
+                                    !(user.status === true || Number(user.status) === 1)
+                                  );
+                                  if (success) fetchUsers(1, 99999, true, null, isSuperAdminMode);
+                                }}
+                                className={`p-1.5 rounded-lg transition inline-flex items-center justify-center ${
+                                  user.status === true || Number(user.status) === 1
+                                    ? "text-rose-600 hover:bg-rose-600 hover:text-white dark:text-rose-400 dark:hover:bg-rose-600"
+                                    : "text-emerald-600 hover:bg-emerald-600 hover:text-white dark:text-emerald-400 dark:hover:bg-emerald-600"
+                                }`}
+                                title={
+                                  user.status === true || Number(user.status) === 1
+                                    ? "Suspend User"
+                                    : "Activate User"
+                                }
+                              >
+                                <i
+                                  className={
+                                    user.status === true || Number(user.status) === 1
+                                      ? "mgc_pause_circle_line text-base"
+                                      : "mgc_play_circle_line text-base"
+                                  }
+                                />
+                              </button>
+                            </>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() =>
+                              navigate(
+                                isSuperAdminMode
+                                  ? `/admin/users/view/${user.id}`
+                                  : `/management/users/view/${user.id}`
+                              )
+                            }
+                            className="p-1.5 rounded-lg text-sky-600 hover:bg-sky-600 hover:text-white dark:text-sky-400 dark:hover:bg-sky-600 transition inline-flex items-center justify-center"
+                            title="View"
+                          >
+                            <i className="mgc_eye_2_line text-base" />
+                          </button>
+                          {can_update && !volunteerRoleIds.has(user.role_id) && (
                             <button
                               type="button"
                               onClick={() =>
-                                navigate(`/management/users/view/${user.id}`)
+                                navigate(
+                                  isSuperAdminMode
+                                    ? `/admin/users/edit/${user.id}`
+                                    : `/management/users/edit/${user.id}`
+                                )
                               }
-                              className="text-left text-sm font-mono text-gray-600 dark:text-gray-400 hover:text-primary hover:underline"
+                              className="p-1.5 rounded-lg text-teal-600 hover:bg-teal-600 hover:text-white dark:text-teal-400 dark:hover:bg-teal-600 transition inline-flex items-center justify-center"
+                              title="Edit"
                             >
-                              {`USR-${String(user.user_id)}`}
+                              <i className="mgc_edit_line text-base" />
                             </button>
-                          ) : (
-                            "-"
                           )}
-                        </td>
-                      )}
-                      <td className="px-3 py-3.5">
-                        <div className="flex items-center gap-3">
-                          <div
-                            className={`w-8 h-8 rounded-full flex items-center justify-center text-white text-xs font-bold shrink-0 ${avatarBgClass[color]}`}
-                          >
-                            {getInitials(user.name)}
-                          </div>
-                          <span className="text-sm font-medium text-gray-900 dark:text-gray-100">
-                            {user.name}
-                          </span>
-                        </div>
-                      </td>
-                      <td className="px-3 py-3.5 text-sm text-gray-500 dark:text-gray-400">
-                        {user.email}
-                      </td>
-                      <td className="px-3 py-3.5 text-sm text-gray-500 dark:text-gray-400">
-                        {user.phone || "-"}
-                      </td>
-                      <td className="px-3 py-3.5">
-                        {userRole ? (
-                          <span
-                            className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold ${rolePillClass[color]}`}
-                          >
-                            {userRole.name}
-                          </span>
-                        ) : (
-                          <span className="text-gray-400 text-sm">-</span>
-                        )}
-                      </td>
-                      <td className="px-3 py-3.5 text-sm text-gray-500 dark:text-gray-400">
-                        {user.created_at
-                          ? new Date(user.created_at).toLocaleDateString()
-                          : "-"}
-                      </td>
-                      <td className="px-3 py-3.5 text-center">
-                        <div className="flex items-center justify-center gap-1">
-                          <button
-                            onClick={() =>
-                              navigate(`/management/users/view/${user.id}`)
-                            }
-                            className="p-1.5 rounded-lg text-blue-500 hover:bg-blue-50 dark:hover:bg-blue-900/30 transition-colors"
-                            title="View"
-                          >
-                            <i className="mgc_eye_2_line text-base"></i>
-                          </button>
-                          {can_update &&
-                            !volunteerRoleIds.has(user.role_id) && (
-                              <button
-                                onClick={() =>
-                                  navigate(`/management/users/edit/${user.id}`)
-                                }
-                                className="p-1.5 rounded-lg text-amber-500 hover:bg-amber-50 dark:hover:bg-amber-900/30 transition-colors"
-                                title="Edit"
-                              >
-                                <i className="mgc_edit_line text-base"></i>
-                              </button>
-                            )}
                           {can_delete && (
                             <button
+                              type="button"
                               onClick={() => handleDelete(user.id)}
-                              className="p-1.5 rounded-lg text-red-500 hover:bg-red-50 dark:hover:bg-red-900/30 transition-colors"
+                              className="p-1.5 rounded-lg text-rose-600 hover:bg-rose-600 hover:text-white dark:text-rose-400 dark:hover:bg-rose-600 transition inline-flex items-center justify-center"
                               title="Delete"
                             >
-                              <i className="mgc_delete_line text-base"></i>
+                              <i className="mgc_delete_line text-base" />
                             </button>
                           )}
                         </div>
@@ -699,19 +574,13 @@ export const UserManagement: React.FC = () => {
           </table>
         </div>
 
-        <div className="flex items-center justify-between px-6 py-3 text-sm text-gray-600 dark:text-gray-400">
-          <div>
-            Showing {pageUsers.length} rows on this page
-            {filteredUsers.length !== pageUsers.length &&
-              ` (of ${filteredUsers.length} total)`}
-          </div>
-        </div>
-
+        {/* Footer Pagination */}
         <PaginationControls
           currentPage={currentPage}
           totalPages={pagination.totalPages}
           startIndex={pagination.startIndex}
           totalItems={filteredUsers.length}
+          itemsPerPage={ITEMS_PER_PAGE}
           onPageChange={setCurrentPage}
         />
       </div>
@@ -720,3 +589,4 @@ export const UserManagement: React.FC = () => {
 };
 
 export default UserManagement;
+

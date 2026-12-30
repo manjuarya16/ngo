@@ -1,0 +1,237 @@
+.faq-page-hero {
+  padding-bottom: 2.25rem;
+}
+
+.faq-accordion-section {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  background: var(--background);
+}
+
+.faq-accordion-section::before,
+.faq-accordion-section::after {
+  position: absolute;
+  z-index: -1;
+  content: "";
+  pointer-events: none;
+}
+
+.faq-accordion-section::before {
+  top: -5rem;
+  right: -5rem;
+  width: 18rem;
+  height: 15rem;
+  border-radius: 0 0 0 100%;
+  background: radial-gradient(
+    ellipse at top right,
+    color-mix(in srgb, var(--brand-soft) 16%, transparent),
+    transparent 70%
+  );
+}
+
+.faq-accordion-section::after {
+  right: -10%;
+  bottom: -5rem;
+  left: -10%;
+  height: 11rem;
+  border-radius: 50% 50% 0 0;
+  background: radial-gradient(
+    ellipse at center bottom,
+    color-mix(in srgb, var(--brand-soft) 16%, transparent),
+    transparent 70%
+  );
+}
+
+.faq-accordion-section > div {
+  position: relative;
+  z-index: 1;
+}
+
+.faq-accordion-content {
+  max-width: 70rem;
+  margin: 0 auto;
+}
+
+.faq-section-heading {
+  max-width: 44rem;
+  margin: 0 auto 2rem;
+  text-align: center;
+}
+
+.faq-section-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  border: 1px solid color-mix(in srgb, var(--brand-soft) 24%, var(--border));
+  border-radius: 999px;
+  padding: 0.4rem 0.8rem;
+  background: color-mix(in srgb, var(--brand-soft) 15%, var(--background));
+  color: var(--brand);
+  font-size: 0.8rem;
+  font-weight: 700;
+}
+
+.faq-section-badge svg {
+  width: 1rem;
+  height: 1rem;
+}
+
+.faq-section-heading h2 {
+  margin: 0.75rem 0 0;
+  color: var(--foreground);
+  font-family: "Sora", ui-sans-serif, system-ui, sans-serif;
+  font-size: clamp(1.8rem, 3.2vw, 2.5rem);
+  font-weight: 700;
+  line-height: 1.15;
+  letter-spacing: -0.025em;
+}
+
+.faq-section-heading p {
+  margin: 0.65rem 0 0;
+  color: var(--muted-foreground);
+  font-size: 1rem;
+  line-height: 1.6;
+}
+
+.faq-category-list {
+  display: grid;
+  gap: 1rem;
+}
+
+.faq-category-row {
+  display: grid;
+  grid-template-columns: minmax(12rem, 0.48fr) minmax(0, 1fr);
+  align-items: stretch;
+}
+
+.faq-category-panel {
+  position: relative;
+  z-index: 0;
+  isolation: isolate;
+  min-height: 5.7rem;
+  display: flex;
+  align-items: center;
+  gap: 0.9rem;
+  overflow: hidden;
+  border: 1px solid color-mix(in srgb, var(--brand-soft) 22%, var(--border));
+  border-right: 0;
+  border-radius: 1.1rem 0 0 1.1rem;
+  padding: 1rem 1.15rem;
+  background: linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--brand-soft) 12%, var(--background)),
+    color-mix(in srgb, var(--brand-soft) 6%, var(--background))
+  );
+}
+
+.faq-category-icon {
+  width: 2.8rem;
+  height: 2.8rem;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border: 1px solid color-mix(in srgb, var(--brand-soft) 28%, var(--border));
+  border-radius: 0.8rem;
+  background: color-mix(in srgb, var(--background) 78%, white);
+  box-shadow: 0 3px 8px color-mix(in srgb, var(--foreground) 9%, transparent);
+  color: var(--brand);
+}
+
+.faq-category-icon svg {
+  width: 1.45rem;
+  height: 1.45rem;
+  stroke-width: 2;
+}
+
+.faq-category-panel h3 {
+  position: relative;
+  z-index: 1;
+  margin: 0;
+  color: var(--foreground);
+  font-family: "Sora", ui-sans-serif, system-ui, sans-serif;
+  font-size: 1.1rem;
+  font-weight: 700;
+  line-height: 1.25;
+}
+
+.faq-question-panel {
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: 0 1.1rem 1.1rem 0;
+  padding: 0 1rem;
+  background: var(--card);
+  box-shadow: 0 5px 16px color-mix(in srgb, var(--foreground) 7%, transparent);
+}
+
+.faq-question-list {
+  height: 100%;
+}
+
+.faq-question-item {
+  border-color: var(--border);
+}
+
+.faq-question-item:last-child {
+  border-bottom: 0;
+}
+
+.faq-question-trigger {
+  min-height: 2.8rem;
+  gap: 1rem;
+  padding: 0.75rem 0.5rem !important;
+  color: var(--foreground);
+  font-size: 0.95rem !important;
+  font-weight: 500 !important;
+  line-height: 1.45;
+}
+
+.faq-question-trigger:hover {
+  color: var(--brand);
+  text-decoration: none;
+}
+
+.faq-question-trigger svg {
+  width: 1rem;
+  height: 1rem;
+  color: var(--foreground);
+}
+
+.faq-question-answer {
+  padding: 0 0.5rem 1rem;
+  color: var(--muted-foreground);
+  font-size: 0.9rem;
+  line-height: 1.65;
+}
+
+@media (max-width: 680px) {
+  .faq-category-list {
+    gap: 1.1rem;
+  }
+
+  .faq-category-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .faq-category-panel {
+    min-height: 4.5rem;
+    border-right: 1px solid color-mix(in srgb, var(--brand-soft) 22%, var(--border));
+    border-radius: 1rem 1rem 0 0;
+    padding: 0.75rem 1rem;
+  }
+
+  .faq-question-panel {
+    margin-top: -1px;
+    border-radius: 0 0 1rem 1rem;
+    padding: 0 0.75rem;
+  }
+
+  .faq-category-icon {
+    width: 2.5rem;
+    height: 2.5rem;
+  }
+
+  .faq-question-trigger {
+    font-size: 0.9rem !important;
+  }
+}

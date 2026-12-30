@@ -1,12 +1,16 @@
 import { z } from "zod";
 
 const optionalString = z.preprocess(
-  (value) => (value === "" || value === null ? undefined : value),
+  (value) => (value === "" || value === null || value === undefined ? undefined : String(value)),
   z.string().optional(),
 );
 
 const optionalDateString = z.preprocess(
-  (value) => (value === "" || value === null ? undefined : value),
+  (value) => {
+    if (value === "" || value === null || value === undefined) return undefined;
+    const str = String(value).slice(0, 10);
+    return str === "" ? undefined : str;
+  },
   z
     .string()
     .refine((value) => !Number.isNaN(Date.parse(value)), {
@@ -17,7 +21,8 @@ const optionalDateString = z.preprocess(
 
 const optionalCoercedNumber = z.preprocess((value) => {
   if (value === "" || value === null || value === undefined) return undefined;
-  return Number(value);
+  const num = Number(value);
+  return Number.isNaN(num) || num <= 0 ? undefined : Math.floor(num);
 }, z.number().int().positive().optional());
 
 export const projectDetailsSchema = z

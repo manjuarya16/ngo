@@ -6,7 +6,7 @@ export interface BranchState {
   error: any;
 
   getBranch: () => Promise<void>;
-  getBranches: () => Promise<void>;
+  getBranches: (force?: boolean) => Promise<void>;
   getMainBranch: () => Promise<void>;
   createBranch: (data: any) => Promise<any>;
   updateBranch: (id: string, data: any) => Promise<any>;

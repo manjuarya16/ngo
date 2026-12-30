@@ -10,6 +10,7 @@ import type {
 } from "@src/interfaces/beneficiarymasterInterface";
 
 import HttpStatusCodes from "@src/common/constants/HttpStatusCodes";
+import { getActiveOrganizationId } from "@src/common/util/tenantHelper";
 
 const logger = pino();
 
@@ -21,10 +22,12 @@ const getBeneficiaryTypeDetails = async (
 
   try {
     connection = await pool.connect();
+    const orgId = getActiveOrganizationId(req);
 
-    const query = `SELECT * FROM public.fn_get_beneficiary_master_details()`;
-    const result = await connection.query(query);
-
+    const result = await connection.query(
+      `SELECT * FROM public.fn_get_all_beneficiary_master($1)`,
+      [orgId],
+    );
     const beneficiaryTypes: BeneficiaryTypeDetails[] = result.rows;
 
     res.status(HttpStatusCodes.OK).json({
@@ -70,14 +73,23 @@ const addBeneficiaryType = async (
       description,
       status,
     }: BeneficiaryTypeDetails = req.body;
-    const query = "SELECT public.add_beneficiary_master($1,$2,$3,$4)";
+    const query = "SELECT public.add_beneficiary_master($1,$2,$3,$4) AS id";
 
-    await connection.query(query, [
+    const insertResult = await connection.query(query, [
       parent_id,
       type_name,
       description,
       (status || "A").toString().toUpperCase(),
     ]);
+
+    const orgId = getActiveOrganizationId(req);
+    const newId = insertResult.rows[0]?.id || insertResult.rows[0]?.add_beneficiary_master;
+    if (newId && orgId !== null) {
+      await connection.query(
+        "SELECT public.fn_assign_organization('beneficiary_master', $1::bigint, $2::bigint)",
+        [newId, orgId],
+      );
+    }
 
     res.status(HttpStatusCodes.OK).json({
       success: true,
@@ -127,6 +139,7 @@ const addCategoryType = async (req: Request, res: Response): Promise<void> => {
       status,
     } = req.body as AddCategoryTypeBody;
 
+    const orgId = getActiveOrganizationId(req);
     const normalizedStatus = (status || "A").toString().toUpperCase();
     let parentId = category_id ? Number(category_id) : null;
     const typeNames = Array.isArray(type_names)
@@ -163,7 +176,14 @@ const addCategoryType = async (req: Request, res: Response): Promise<void> => {
         descriptionValue,
         statusValue,
       ]);
-      return insertResult.rows[0]?.id as number | null;
+      const newId = insertResult.rows[0]?.id || insertResult.rows[0]?.add_beneficiary_master;
+      if (newId && orgId !== null) {
+        await connection!.query(
+          "SELECT public.fn_assign_organization('beneficiary_master', $1::bigint, $2::bigint)",
+          [newId, orgId],
+        );
+      }
+      return newId as number | null;
     };
 
     if (!parentId) {
@@ -312,57 +332,13 @@ const deleteBeneficiaryType = async (
   try {
     connection = await pool.connect();
 
-    const id = Number(req.params.id);
-    if (!Number.isInteger(id) || id <= 0) {
-      res.status(HttpStatusCodes.BAD_REQUEST).json({
-        success: false,
-        message: "A valid beneficiary master ID is required",
-      });
-      return;
-    }
-
-    const masterResult = await connection.query(
-      "SELECT * FROM public.get_beneficiary_master_by_id($1)",
-      [id],
-    );
-    const master = masterResult.rows[0];
-
-    if (!master) {
-      res.status(HttpStatusCodes.NOT_FOUND).json({
-        success: false,
-        message: "Beneficiary master record not found",
-      });
-      return;
-    }
-
-    if (master.parent_id == null) {
-      res.status(HttpStatusCodes.FORBIDDEN).json({
-        success: false,
-        message: "Only sub-types can be deleted from beneficiary masters",
-      });
-      return;
-    }
-
-    const parentResult = await connection.query(
-      "SELECT * FROM public.get_beneficiary_master_by_id($1)",
-      [master.parent_id],
-    );
-    const parent = parentResult.rows[0];
-
-    if (!parent || parent.parent_id == null) {
-      res.status(HttpStatusCodes.FORBIDDEN).json({
-        success: false,
-        message: "Only sub-types can be deleted from beneficiary masters",
-      });
-      return;
-    }
-
+    const { id } = req.params;
     const query = "SELECT public.delete_beneficiary_master($1)";
     await connection.query(query, [id]);
 
     res.status(HttpStatusCodes.OK).json({
       success: true,
-      message: "Beneficiary master record deleted successfully",
+      message: "Beneficiary type deleted successfully",
     });
   } catch (error: unknown) {
     if (error instanceof Error) {
@@ -447,14 +423,17 @@ const getValuesByParentId = async (
 
   try {
     const { parentId } = req.params;
+    const orgId = getActiveOrganizationId(req);
 
-    const query = "SELECT * FROM public.get_beneficiary_values($1)";
-
-    const result = await connection.query(query, [parentId]);
+    const result = await connection.query(
+      `SELECT * FROM public.fn_get_beneficiary_master_values($1, $2)`,
+      [parentId === "null" ? null : parentId, orgId],
+    );
+    const data = result.rows;
 
     res.status(200).json({
       success: true,
-      data: result.rows,
+      data,
     });
   } catch (error: unknown) {
     if (error instanceof Error) {
@@ -482,13 +461,16 @@ const getCategories = async (req: Request, res: Response): Promise<void> => {
   const connection = await pool.connect();
 
   try {
+    const orgId = getActiveOrganizationId(req);
     const result = await connection.query(
-      "SELECT * FROM public.get_all_beneficiary_master()",
+      `SELECT * FROM public.fn_get_beneficiary_master_categories($1)`,
+      [orgId],
     );
+    const data = result.rows;
 
     res.status(200).json({
       success: true,
-      data: result.rows,
+      data,
     });
   } catch (error: unknown) {
     if (error instanceof Error) {

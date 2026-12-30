@@ -97,8 +97,40 @@ const Topbar = () => {
   const { user } = useAuthStore();
   const [profilePic, setProfilePic] = useState<string>("");
 
+  const isImpersonating = sessionStorage.getItem("impersonation_active") === "true";
+  const isSuperAdmin = (!isImpersonating && !!sessionStorage.getItem("super_admin_session")) || window.location.pathname.startsWith("/admin");
+  const [organizations, setOrganizations] = useState<any[]>([]);
+  const [selectedOrgId, setSelectedOrgId] = useState<string>(sessionStorage.getItem("selected_organization_id") || "");
+
   useEffect(() => {
-    if (!user?.id) return;
+    if (isSuperAdmin) {
+      import("../lib/adminApi").then(({ adminApi }) => {
+        adminApi.get("/admin/organizations")
+          .then((res: any) => {
+            if (res.data?.success && Array.isArray(res.data?.data)) {
+              setOrganizations(res.data.data);
+            }
+          })
+          .catch((e) => {
+            console.error("Failed to load organizations for dropdown filter:", e);
+          });
+      });
+    }
+  }, [isSuperAdmin]);
+
+  const handleOrgChange = (e: React.ChangeEvent<HTMLSelectElement>) => {
+    const val = e.target.value;
+    setSelectedOrgId(val);
+    if (val === "") {
+      sessionStorage.removeItem("selected_organization_id");
+    } else {
+      sessionStorage.setItem("selected_organization_id", val);
+    }
+    window.location.reload();
+  };
+
+  useEffect(() => {
+    if (isSuperAdmin || !user?.id) return;
     // If authStore already has profile_img (set after upload), use it directly
     if (user.profile_img) { setProfilePic(user.profile_img as string); return; }
     import("@/config").then(({ API }) => {
@@ -109,7 +141,7 @@ const Topbar = () => {
         })
         .catch(() => {});
     });
-  }, [user?.id, (user as any)?.profile_img]);
+  }, [user?.id, (user as any)?.profile_img, isSuperAdmin]);
 
   const { logoLight, logoDark, logoSm } = useAppLogo();
   const logoUrl = logoLight || logoDark;
@@ -234,13 +266,27 @@ const Topbar = () => {
           </div>
         </Link>
 
-        {/* <TopBarSearch /> */}
-
-        {/* <LanguageDropdown /> */}
+        {isSuperAdmin && (
+          <div className="flex items-center gap-2 mr-2">
+            <span className="text-sm font-semibold text-gray-700 dark:text-gray-300">Organization:</span>
+            <select
+              value={selectedOrgId}
+              onChange={handleOrgChange}
+              className="text-sm rounded border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-gray-700 dark:text-gray-300 py-1 px-2 focus:ring-primary focus:border-primary"
+            >
+              <option value="">All Organizations</option>
+              {organizations.map((org: any) => (
+                <option key={org.id} value={org.id}>
+                  {org.name}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
 
         <MaximizeScreen />
 
-        {/* <NotificationDropdown notifications={notifications} /> */}
+        <NotificationDropdown />
 
         {/* <div className="flex">
           <button

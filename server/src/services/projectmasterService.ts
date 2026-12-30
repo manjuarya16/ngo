@@ -5,6 +5,7 @@ import type { PoolClient } from "pg";
 import pool from "@src/db/db";
 import type { ProjectMasterPayload } from "@src/interfaces/projectmasterInterface";
 import HttpStatusCodes from "@src/common/constants/HttpStatusCodes";
+import { getActiveOrganizationId } from "@src/common/util/tenantHelper";
 
 const logger = pino();
 
@@ -12,19 +13,22 @@ const statusToBoolean = (status?: string) =>
   (status || "A").toString().toUpperCase() === "A";
 
 const getProjectMasterDetails = async (
-  _req: Request,
+  req: Request,
   res: Response,
 ): Promise<void> => {
   let connection: PoolClient | undefined;
 
   try {
     connection = await pool.connect();
+    const orgId = getActiveOrganizationId(req);
     const result = await connection.query(
-      "SELECT * FROM public.fn_get_all_project_masters()",
+      `SELECT * FROM public.fn_get_all_project_master($1)`,
+      [orgId],
     );
+    const rows = result.rows;
     res.status(HttpStatusCodes.OK).json({
       success: true,
-      data: result.rows,
+      data: rows,
     });
   } catch (error: unknown) {
     logger.error({ error }, "Error fetching project master data");
@@ -55,12 +59,14 @@ const addProjectMaster = async (req: Request, res: Response): Promise<void> => {
       return;
     }
 
+    const orgId = getActiveOrganizationId(req);
+
     await connection.query("BEGIN");
     transactionStarted = true;
 
     for (const payload of payloads) {
-      await connection.query(
-        "SELECT public.fn_add_project_master($1, $2, $3, $4, $5)",
+      const insertRes = await connection.query(
+        "SELECT public.fn_add_project_master($1, $2, $3, $4, $5) AS id",
         [
           payload.master_type,
           payload.name,
@@ -69,6 +75,13 @@ const addProjectMaster = async (req: Request, res: Response): Promise<void> => {
           statusToBoolean(payload.status),
         ],
       );
+      const newId = insertRes.rows[0]?.id || insertRes.rows[0]?.fn_add_project_master;
+      if (newId && orgId !== null) {
+        await connection.query(
+          "SELECT public.fn_assign_organization('project_master', $1::bigint, $2::bigint)",
+          [newId, orgId],
+        );
+      }
     }
 
     await connection.query("COMMIT");
@@ -238,14 +251,16 @@ const getProjectMastersByType = async (
   try {
     connection = await pool.connect();
     const { masterType } = req.params;
+    const orgId = getActiveOrganizationId(req);
     const result = await connection.query(
-      "SELECT * FROM public.fn_get_project_masters_by_type($1)",
-      [masterType],
+      `SELECT * FROM public.fn_get_project_master_by_type_scoped($1, $2)`,
+      [masterType, orgId],
     );
+    const rows = result.rows;
 
     res.status(HttpStatusCodes.OK).json({
       success: true,
-      data: result.rows,
+      data: rows,
     });
   } catch (error: unknown) {
     logger.error({ error }, "Error fetching project master entries by type");

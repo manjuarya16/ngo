@@ -4,6 +4,7 @@ import type { PoolClient } from "pg";
 
 import pool from "@src/db/db";
 import HttpStatusCodes from "@src/common/constants/HttpStatusCodes";
+import { getActiveOrganizationId } from "@src/common/util/tenantHelper";
 
 const logger = pino();
 
@@ -15,6 +16,11 @@ export const getBeneficiaryReportData = async (
 
   try {
     const { type, fromDate, toDate, entity_type, category, vulnerability, district, state, status } = req.query;
+    const orgId = getActiveOrganizationId(req);
+    const filterByOrg = (rows: any[]) => {
+      if (orgId === null) return rows;
+      return rows.filter((r: any) => r.organization_id === undefined || r.organization_id === null || Number(r.organization_id) === orgId);
+    };
     
     // We append time for accurate timestamp comparison just like the original logic if needed,
     // but our new functions accept `date`.
@@ -32,8 +38,8 @@ export const getBeneficiaryReportData = async (
     switch (type) {
       case 'individual-report': {
         const dbRes = await connection.query(
-          `SELECT * FROM public.fn_get_ben_individual_report($1, $2)`,
-          [fDate, tDate]
+          `SELECT * FROM public.fn_get_ben_individual_report($1, $2, $3)`,
+          [fDate, tDate, orgId]
         );
         res.status(HttpStatusCodes.OK).json({ success: true, data: dbRes.rows });
         break;
@@ -41,18 +47,17 @@ export const getBeneficiaryReportData = async (
       
       case 'organization-report': {
         const dbRes = await connection.query(
-          `SELECT * FROM public.fn_get_ben_organization_report($1, $2)`,
-          [fDate, tDate]
+          `SELECT * FROM public.fn_get_ben_organization_report($1, $2, $3)`,
+          [fDate, tDate, orgId]
         );
         res.status(HttpStatusCodes.OK).json({ success: true, data: dbRes.rows });
         break;
       }
 
       case 'new-registration-report': {
-        // fn_get_ben_new_registration_report now filters by created_at
         const dbRes = await connection.query(
-          `SELECT * FROM public.fn_get_ben_new_registration_report($1, $2, $3, $4, $5, $6, $7, $8)`,
-          [fDate, tDate, pEntity, pCategory, pVulnerability, pDistrict, pState, pStatus]
+          `SELECT * FROM public.fn_get_ben_new_registration_report($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+          [fDate, tDate, pEntity, pCategory, pVulnerability, pDistrict, pState, pStatus, orgId]
         );
         res.status(HttpStatusCodes.OK).json({ success: true, data: dbRes.rows });
         break;
@@ -60,8 +65,8 @@ export const getBeneficiaryReportData = async (
 
       case 'program-enrollment-report': {
         const dbRes = await connection.query(
-          `SELECT * FROM public.fn_get_ben_program_enrollment_report($1, $2, $3, $4, $5, $6, $7, $8)`,
-          [fDate, tDate, pEntity, pCategory, pVulnerability, pDistrict, pState, pStatus]
+          `SELECT * FROM public.fn_get_ben_program_enrollment_report($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+          [fDate, tDate, pEntity, pCategory, pVulnerability, pDistrict, pState, pStatus, orgId]
         );
         res.status(HttpStatusCodes.OK).json({ success: true, data: dbRes.rows });
         break;
@@ -69,8 +74,8 @@ export const getBeneficiaryReportData = async (
 
       case 'benefit-distribution-report': {
         const dbRes = await connection.query(
-          `SELECT * FROM public.fn_get_ben_benefit_distribution_report($1::date, $2::date, $3::varchar, $4::varchar, $5::varchar, $6::varchar, $7::varchar, $8::varchar)`,
-          [fDate, tDate, pEntity, pCategory, pVulnerability, pDistrict, pState, pStatus]
+          `SELECT * FROM public.fn_get_ben_benefit_distribution_report($1::date, $2::date, $3::varchar, $4::varchar, $5::varchar, $6::varchar, $7::varchar, $8::varchar, $9::bigint)`,
+          [fDate, tDate, pEntity, pCategory, pVulnerability, pDistrict, pState, pStatus, orgId]
         );
         res.status(HttpStatusCodes.OK).json({ success: true, data: dbRes.rows });
         break;
@@ -78,8 +83,8 @@ export const getBeneficiaryReportData = async (
 
       case 'benefit-history-report': {
         const dbRes = await connection.query(
-          `SELECT * FROM public.fn_get_ben_benefit_history_report($1, $2, $3, $4, $5, $6, $7, $8)`,
-          [fDate, tDate, pEntity, pCategory, pVulnerability, pDistrict, pState, pStatus]
+          `SELECT * FROM public.fn_get_ben_benefit_history_report($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+          [fDate, tDate, pEntity, pCategory, pVulnerability, pDistrict, pState, pStatus, orgId]
         );
         res.status(HttpStatusCodes.OK).json({ success: true, data: dbRes.rows });
         break;
@@ -87,8 +92,8 @@ export const getBeneficiaryReportData = async (
 
       case 'monthly-distribution-report': {
         const dbRes = await connection.query(
-          `SELECT * FROM public.fn_get_ben_monthly_distribution_report($1, $2, $3, $4, $5, $6, $7, $8)`,
-          [fDate, tDate, pEntity, pCategory, pVulnerability, pDistrict, pState, pStatus]
+          `SELECT * FROM public.fn_get_ben_monthly_distribution_report($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+          [fDate, tDate, pEntity, pCategory, pVulnerability, pDistrict, pState, pStatus, orgId]
         );
         res.status(HttpStatusCodes.OK).json({ success: true, data: dbRes.rows });
         break;
@@ -96,8 +101,8 @@ export const getBeneficiaryReportData = async (
 
       case 'item-wise-distribution-report': {
         const dbRes = await connection.query(
-          `SELECT * FROM public.fn_get_ben_item_wise_distribution_report($1, $2, $3, $4, $5, $6, $7, $8)`,
-          [fDate, tDate, pEntity, pCategory, pVulnerability, pDistrict, pState, pStatus]
+          `SELECT * FROM public.fn_get_ben_item_wise_distribution_report($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+          [fDate, tDate, pEntity, pCategory, pVulnerability, pDistrict, pState, pStatus, orgId]
         );
         res.status(HttpStatusCodes.OK).json({ success: true, data: dbRes.rows });
         break;

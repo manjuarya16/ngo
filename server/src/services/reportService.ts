@@ -1,5 +1,17 @@
 import pool from "@src/db/db";
 import { Request, Response } from "express";
+import { getActiveOrganizationId } from "@src/common/util/tenantHelper";
+
+const filterByOrg = (rows: any[], req: Request) => {
+  const orgId = getActiveOrganizationId(req);
+  if (orgId === null) return rows;
+  return rows.filter(
+    (r: any) =>
+      r.organization_id === undefined ||
+      r.organization_id === null ||
+      Number(r.organization_id) === orgId,
+  );
+};
 
 export class ReportService {
   async getProjectReports(req: Request, res: Response) {
@@ -70,13 +82,15 @@ export class ReportService {
       }
 
       const hasSubType = reportTypeStr === "project_monetary_utilization" || reportTypeStr === "project_stock_utilization";
+      const orgId = getActiveOrganizationId(req);
+      params.push(orgId);
       const result = await pool.query(
         hasSubType
-          ? `SELECT * FROM public.${fnName}($1::date, $2::date, $3::varchar)`
-          : `SELECT * FROM public.${fnName}($1::date, $2::date)`,
+          ? `SELECT * FROM public.${fnName}($1::date, $2::date, $3::varchar, $4::bigint)`
+          : `SELECT * FROM public.${fnName}($1::date, $2::date, $3::bigint)`,
         params,
       );
-      return res.status(200).json(result.rows);
+      return res.status(200).json(filterByOrg(result.rows, req));
     } catch (error: any) {
       if (error.code === "42P01" || error.code === "42883") {
         return res.status(200).json([]);
@@ -150,11 +164,13 @@ export class ReportService {
           return res.status(400).json({ error: "Invalid report_type" });
       }
 
+      const orgId = getActiveOrganizationId(req);
+      params.push(orgId);
       const result = await pool.query(
-        `SELECT * FROM public.${fnName}($1::date, $2::date)`,
+        `SELECT * FROM public.${fnName}($1::date, $2::date, $3::bigint)`,
         params,
       );
-      return res.status(200).json(result.rows);
+      return res.status(200).json(filterByOrg(result.rows, req));
     } catch (error: any) {
       if (error.code === "42P01" || error.code === "42883") {
         return res.status(200).json([]);
@@ -201,11 +217,13 @@ export class ReportService {
           return res.status(400).json({ error: "Invalid report_type" });
       }
 
+      const orgId = getActiveOrganizationId(req);
+      params.push(orgId);
       const result = await pool.query(
-        `SELECT * FROM public.${fnName}($1::date, $2::date)`,
+        `SELECT * FROM public.${fnName}($1::date, $2::date, $3::bigint)`,
         params,
       );
-      return res.status(200).json(result.rows);
+      return res.status(200).json(filterByOrg(result.rows, req));
     } catch (error: any) {
       if (error.code === "42P01" || error.code === "42883") {
         return res.status(200).json([]);
@@ -218,13 +236,14 @@ export class ReportService {
   async getAttendanceReports(req: Request, res: Response) {
     try {
       const { report_type, fy_start, fy_end, user_id } = req.query;
+      const orgId = getActiveOrganizationId(req);
 
       if (!report_type || !fy_start || !fy_end) {
         return res.status(400).json({ error: "Missing required parameters" });
       }
 
       const userId = user_id ? Number(user_id) : null;
-      const params: any[] = [fy_start, fy_end, userId];
+      const params: any[] = [fy_start, fy_end, userId, orgId];
       let fnName = "";
       const reportTypeStr = Array.isArray(report_type)
         ? report_type[0]
@@ -249,13 +268,14 @@ export class ReportService {
 
       // Auto-fill absent days for the current month so that the reports are accurate up to today
       const now = new Date();
-      await pool.query(`SELECT public.fn_autofill_absent_days($1, $2)`, [
+      await pool.query(`SELECT public.fn_autofill_absent_days($1, $2, $3)`, [
+        orgId,
         now.getMonth() + 1,
         now.getFullYear(),
       ]);
 
       const result = await pool.query(
-        `SELECT * FROM public.${fnName}($1::date, $2::date, $3::bigint)`,
+        `SELECT * FROM public.${fnName}($1::date, $2::date, $3::bigint, $4::bigint)`,
         params,
       );
       return res.status(200).json(result.rows);
@@ -271,9 +291,10 @@ export class ReportService {
   async getVolunteerReports(req: Request, res: Response) {
     try {
       const { from, to } = req.query;
+      const orgId = getActiveOrganizationId(req);
       if (!from || !to) return res.status(400).json({ error: "Missing from/to" });
-      const params: any[] = [from, to];
-      const result = await pool.query(`SELECT * FROM public.rpt_volunteer_report($1::date, $2::date)`, params);
+      const params: any[] = [from, to, orgId];
+      const result = await pool.query(`SELECT * FROM public.rpt_volunteer_report($1::date, $2::date, $3::bigint)`, params);
       return res.status(200).json(result.rows);
     } catch (error: any) {
       if (error.code === '42P01' || error.code === '42883') {
@@ -287,6 +308,7 @@ export class ReportService {
   async getSalaryReports(req: Request, res: Response) {
     try {
       const { report_type, salary_month, user_id } = req.query;
+      const orgId = getActiveOrganizationId(req);
 
       if (!report_type) {
         return res.status(400).json({ error: "Missing report_type parameter" });
@@ -294,7 +316,7 @@ export class ReportService {
 
       const userId = user_id ? Number(user_id) : null;
       const salaryMonthStr = salary_month ? String(salary_month) : null;
-      const params: any[] = [salaryMonthStr, userId];
+      const params: any[] = [salaryMonthStr, userId, orgId];
 
       let fnName = "";
       const reportTypeStr = Array.isArray(report_type)
@@ -316,7 +338,7 @@ export class ReportService {
       }
 
       const result = await pool.query(
-        `SELECT * FROM public.${fnName}($1::varchar, $2::bigint)`,
+        `SELECT * FROM public.${fnName}($1::varchar, $2::bigint, $3::bigint)`,
         params,
       );
       return res.status(200).json(result.rows);

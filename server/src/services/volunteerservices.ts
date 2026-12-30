@@ -4,6 +4,7 @@ import type { Request, Response } from "express";
 import type { PoolClient } from "pg";
 
 import pool from "@src/db/db";
+import { getActiveOrganizationId } from "../common/util/tenantHelper";
 import HttpStatusCodes from "@src/common/constants/HttpStatusCodes";
 import type { Volunteer } from "@src/interfaces/volunteerinterface";
 import { volunteerSaveSchema } from "@src/schemas/volunteerschema";
@@ -143,7 +144,6 @@ const mapDbToClient = (r: any): Volunteer => ({
   preferred_cause_area: r.preferred_cause_area,
   preferred_project_id: toClientNumber(r.preferred_project_id),
   motivation: r.motivation,
-  id_proof_type: r.id_proof_type,
   id_number: r.id_number,
   id_proof_file: r.id_proof_file,
   nationality: r.nationality,
@@ -186,9 +186,11 @@ const getAllVolunteers = async (req: Request, res: Response): Promise<void> => {
         ? Number(req.query.branch_id)
         : null;
 
+    const orgId = getActiveOrganizationId(req);
+
     const result = await pool.query(
-      `SELECT * FROM public.fn_volunteer_get_all($1, $2, $3)`,
-      [status, branchId, departmentId],
+      `SELECT * FROM public.fn_volunteer_get_all($1, $2, $3, $4)`,
+      [status, branchId, departmentId, orgId],
     );
 
     let data = result.rows.map(mapDbToClient);
@@ -304,10 +306,12 @@ const addVolunteer = async (req: Request, res: Response): Promise<void> => {
     await connection.query("BEGIN");
 
     const organizationId = toNumberParam(
-      v.organization_id ?? (req as any).user?.organization_id,
+      getActiveOrganizationId(req) ?? v.organization_id ?? (req as any).user?.organization_id,
     );
-    const branchId = toNumberParam(v.branch_id ?? (req as any).user?.branch_id);
-    const departmentId = toNumberParam(v.department_id);
+    let branchId = toNumberParam(v.branch_id ?? (req as any).user?.branch_id);
+    let departmentId = toNumberParam(v.department_id);
+    let coordinatorUserId = toNumberParam(v.coordinator_user_id);
+    let preferredProjectId = toNumberParam(v.preferred_project_id);
     const roleId = toNumberParam(10); //assuming role_id 10 is for volunteers
     const userTypeId = toNumberParam(v.user_type_id);
     const stateId = toNumberParam(v.state_id ?? v.state);
@@ -321,12 +325,52 @@ const addVolunteer = async (req: Request, res: Response): Promise<void> => {
     let userId = toNumberParam(v.user_id);
     let addressId = toNumberParam(v.address_id);
 
+    // Validate foreign keys safely to avoid 23503 errors on non-existent references
+    if (branchId) {
+      const bCheck = await connection.query("SELECT id FROM public.branches WHERE id = $1", [branchId]);
+      if (!bCheck.rows.length) {
+        branchId = null;
+      }
+    }
+    if (!branchId && organizationId) {
+      const defBranch = await connection.query(
+        "SELECT id FROM public.branches WHERE organization_id = $1 ORDER BY is_main DESC NULLS LAST, id ASC LIMIT 1",
+        [organizationId],
+      );
+      if (defBranch.rows.length) {
+        branchId = Number(defBranch.rows[0].id);
+      }
+    }
+
+    if (departmentId) {
+      const dCheck = await connection.query("SELECT id FROM public.department WHERE id = $1", [departmentId]);
+      if (!dCheck.rows.length) {
+        departmentId = null;
+      }
+    }
+
+    if (coordinatorUserId) {
+      const uCheck = await connection.query("SELECT id FROM public.users WHERE id = $1", [coordinatorUserId]);
+      if (!uCheck.rows.length) {
+        coordinatorUserId = null;
+      }
+    }
+
+    if (preferredProjectId) {
+      const pCheck = await connection.query("SELECT id FROM public.projects WHERE id = $1", [preferredProjectId]);
+      if (!pCheck.rows.length) {
+        preferredProjectId = null;
+      }
+    }
+
     if (shouldCreateUser) {
       const existing = await connection.query(
-        `SELECT id FROM public.fn_user_get_by_email($1::varchar)`,
-        [v.email],
+        `SELECT public.fn_user_email_exists_in_organization(
+           $1::varchar, $2::bigint, NULL::bigint
+         ) AS exists`,
+        [v.email, organizationId],
       );
-      if (existing.rows?.length) {
+      if (existing.rows[0]?.exists === true) {
         await connection.query("ROLLBACK");
         res.status(HttpStatusCodes.CONFLICT).json({
           success: false,
@@ -440,7 +484,7 @@ const addVolunteer = async (req: Request, res: Response): Promise<void> => {
         v.photo_media_consent || null,
         v.pocso_training || null,
         v.joining_date || null,
-        v.coordinator_user_id ?? null,
+        coordinatorUserId ?? null,
         v.status || "active",
         v.exit_reason || null,
         v.coordinator_notes || null,
@@ -459,7 +503,7 @@ const addVolunteer = async (req: Request, res: Response): Promise<void> => {
         v.unavailable_periods || null,
         v.preferred_work_type || null,
         v.preferred_cause_area || null,
-        v.preferred_project_id ?? null,
+        preferredProjectId ?? null,
         v.motivation || null,
         createdBy,
         v.id_number || null,
@@ -483,6 +527,12 @@ const addVolunteer = async (req: Request, res: Response): Promise<void> => {
     );
 
     const volunteerId = result.rows[0]?.id;
+    if (volunteerId && organizationId !== null) {
+      await connection.query(
+        "SELECT public.fn_assign_organization('volunteers', $1::bigint, $2::bigint)",
+        [volunteerId, organizationId],
+      );
+    }
     const createdVolunteer = volunteerId
       ? await connection.query(volunteerDetailQuery, [volunteerId])
       : result;
@@ -494,7 +544,11 @@ const addVolunteer = async (req: Request, res: Response): Promise<void> => {
         v.email as string,
         `${v.first_name} ${v.last_name}`.trim(),
         "Volunteer",
-        password as string | undefined
+        password as string | undefined,
+        {
+          req,
+          organization_id: organizationId || undefined,
+        }
       );
     }
 
@@ -562,96 +616,42 @@ const updateVolunteer = async (req: Request, res: Response): Promise<void> => {
     connection = await pool.connect();
     await connection.query("BEGIN");
 
-    // Fetch existing user_id and address_id for this volunteer via DB function
-    const volRow = await connection.query(
-      `SELECT * FROM public.fn_volunteer_get_user_info($1::bigint)`,
-      [v.id],
-    );
-    const userId =
-      toNumberParam(v.user_id) ?? toNumberParam(volRow.rows[0]?.user_id);
-    let addressId =
-      toNumberParam(v.address_id) ?? toNumberParam(volRow.rows[0]?.address_id);
+    let branchId = toNumberParam(v.branch_id);
+    let departmentId = toNumberParam(v.department_id);
+    let coordinatorUserId = toNumberParam(v.coordinator_user_id);
+    let preferredProjectId = toNumberParam(v.preferred_project_id);
 
-    const updatedBy = toNumberParam(v.updated_by ?? (req as any).user?.id);
-    const stateId = toNumberParam(v.state_id ?? v.state);
-    const cityId = toNumberParam(v.city_id ?? v.city);
-    const addressLine =
-      v.street || v.address_line1 || v.address || v.full_address || null;
-    const pincode = v.postal_code || v.pincode || null;
-    const country = v.country || null;
-    const addressType = v.address_type || "home";
-
-    // Sync address_master
-    if (addressId) {
-      await connection.query(
-        `SELECT public.fn_address_update(
-          $1::bigint, $2::bigint, $3::text, $4::varchar, $5::varchar, $6::varchar, $7::bigint
-        )`,
-        [stateId, cityId, addressLine, country, pincode, addressType, addressId],
-      );
-    } else if (addressLine || stateId || cityId || pincode || country) {
-      const insertAddr = await connection.query(
-        `SELECT public.fn_address_create(
-           $1::bigint, $2::bigint, $3::text, $4::text, $5::text,
-           $6::text, $7::text, $8::bigint, $9::bigint
-         ) AS address_id`,
-        [
-          stateId,
-          cityId,
-          addressLine,
-          country,
-          pincode,
-          addressType,
-          "volunteer",
-          updatedBy,
-          null,
-        ],
-      );
-      addressId = toNumberParam(insertAddr.rows[0]?.address_id);
+    if (branchId) {
+      const bCheck = await connection.query("SELECT id FROM public.branches WHERE id = $1", [branchId]);
+      if (!bCheck.rows.length) branchId = null;
     }
-
-    // Sync users table via DB function
-    if (userId) {
-      const name = `${v.first_name} ${v.last_name}`.trim();
-      await connection.query(
-        `SELECT public.fn_volunteer_sync_user(
-          $1::bigint, $2::varchar, $3::varchar, $4::varchar,
-          $5::bigint, $6::bigint, $7::text, $8::bigint
-        )`,
-        [
-          userId,
-          name || null,
-          v.email || null,
-          v.mobile || null,
-          toNumberParam(v.branch_id),
-          toNumberParam(v.department_id),
-          addressLine,
-          addressId,
-        ],
-      );
-      if (v.department_id) {
-        await updateUserDepartment(
-          connection,
-          toNumberParam(v.department_id),
-          userId,
-        );
-      }
+    if (departmentId) {
+      const dCheck = await connection.query("SELECT id FROM public.department WHERE id = $1", [departmentId]);
+      if (!dCheck.rows.length) departmentId = null;
+    }
+    if (coordinatorUserId) {
+      const uCheck = await connection.query("SELECT id FROM public.users WHERE id = $1", [coordinatorUserId]);
+      if (!uCheck.rows.length) coordinatorUserId = null;
+    }
+    if (preferredProjectId) {
+      const pCheck = await connection.query("SELECT id FROM public.projects WHERE id = $1", [preferredProjectId]);
+      if (!pCheck.rows.length) preferredProjectId = null;
     }
 
     await connection.query(
       `SELECT public.fn_volunteer_update(
-        $1::bigint, $2::bigint, $3::bigint, $4::varchar, $5::varchar, $6::varchar, $7::varchar, $8::date, $9::varchar, $10::varchar,
+        $1::integer, $2::integer, $3::integer, $4::varchar, $5::varchar, $6::varchar, $7::varchar, $8::date, $9::varchar, $10::varchar,
         $11::varchar, $12::varchar, $13::varchar, $14::varchar, $15::integer, $16::varchar, $17::varchar, $18::varchar, $19::varchar, $20::varchar,
-        $21::varchar, $22::varchar, $23::date, $24::varchar, $25::varchar, $26::varchar, $27::date, $28::bigint, $29::varchar, $30::varchar,
+        $21::varchar, $22::varchar, $23::date, $24::varchar, $25::varchar, $26::varchar, $27::date, $28::integer, $29::varchar, $30::varchar,
         $31::text, $32::varchar, $33::varchar, $34::varchar, $35::boolean, $36::varchar, $37::varchar, $38::varchar, $39::varchar, $40::integer,
-        $41::varchar, $42::varchar, $43::varchar, $44::text, $45::varchar, $46::varchar, $47::bigint, $48::text, $49::bigint, $50::varchar,
+        $41::varchar, $42::varchar, $43::varchar, $44::text, $45::varchar, $46::varchar, $47::integer, $48::text, $49::integer, $50::varchar,
         $51::varchar, $52::varchar, $53::varchar, $54::varchar, $55::varchar, $56::varchar, $57::integer, $58::varchar, $59::varchar, $60::varchar,
         $61::date, $62::varchar, $63::date, $64::varchar, $65::varchar, $66::varchar
       )`,
       [
-        toNumberParam(v.id), // 1
-        toNumberParam(v.branch_id), // 2
-        toNumberParam(v.department_id), // 3
+        v.id, // 1
+        branchId, // 2
+        departmentId, // 3
         v.volunteer_type || null, // 4
         v.referral_source || null, // 5
         v.first_name, // 6
@@ -676,7 +676,7 @@ const updateVolunteer = async (req: Request, res: Response): Promise<void> => {
         v.photo_media_consent || null, // 25
         v.pocso_training || null, // 26
         v.joining_date || null, // 27
-        toNumberParam(v.coordinator_user_id), // 28
+        coordinatorUserId ?? null, // 28
         v.status || null, // 29
         v.exit_reason || null, // 30
         v.coordinator_notes || null, // 31
@@ -695,9 +695,9 @@ const updateVolunteer = async (req: Request, res: Response): Promise<void> => {
         v.unavailable_periods || null, // 44
         v.preferred_work_type || null, // 45
         v.preferred_cause_area || null, // 46
-        toNumberParam(v.preferred_project_id), // 47
+        preferredProjectId ?? null, // 47
         v.motivation || null, // 48
-        updatedBy, // 49
+        v.updated_by ?? null, // 49
         v.id_number || null, // 50
         v.id_proof_file || null, // 51
         v.nationality || null, // 52

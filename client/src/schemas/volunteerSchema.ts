@@ -89,6 +89,9 @@ export const volunteerSchema = z.object({
     .refine((val) => !val || val.length >= 8, {
       message: "Password must be at least 8 characters",
     })
+    .refine((val) => !val || val.length <= 50, {
+      message: "Password must not exceed 50 characters",
+    })
     .refine((val) => !val || /[A-Z]/.test(val), {
       message: "Password must contain at least one uppercase letter",
     })
@@ -175,10 +178,7 @@ export const volunteerSchema = z.object({
     (val) => val && val.trim().length > 0,
     "Joining date is required",
   ),
-  coordinator_user_id: optionalNum.refine(
-    (val) => val !== undefined && val !== null && val > 0,
-    "Coordinator is required",
-  ),
+  coordinator_user_id: optionalNum,
   status: optionalStr.refine((val) => val && val.trim().length > 0, "Status is required").default("active"),
   exit_reason: optionalStr,
   exit_date: optionalStr,
@@ -192,7 +192,6 @@ export const volunteerSchema = z.object({
    * fields that haven't been rendered yet.
    */
   primary_skill_area: optionalStr
-    .refine((val) => val && val.trim().length > 0, "Primary skill area is required")
     .refine((val) => !val || val.length <= 50, "Primary skill area must be at most 50 characters")
     .optional(),
   specific_skills: optionalStr.refine((val) => !val || val.length <= 255, "Specific Skills must be at most 255 characters").optional(),
@@ -202,7 +201,7 @@ export const volunteerSchema = z.object({
   driving_licence: optionalStr.optional(),
 
   // ── Availability (Skills tab) ───────────────────────────────────────────────
-  available_days: optionalStr.refine((val) => val && val.trim().length > 0, "Available days is required").optional(),
+  available_days: optionalStr.optional(),
   preferred_shift: optionalStr.optional(),
   max_hours_per_week: optionalNum.optional(),
   willing_to_travel_outstation: optionalStr.optional(),
@@ -218,31 +217,48 @@ export const volunteerSchema = z.object({
 }).superRefine((data, ctx) => {
   if (!data.id_number || data.id_number.trim().length === 0) return;
 
-  if (data.id_proof_type === "Aadhaar card") {
-    const cleanAadhaar = data.id_number.replace(/[\s-]/g, "");
-    if (!/^\d{12}$/.test(cleanAadhaar)) {
+  const idType = (data.id_proof_type || "").toLowerCase().trim();
+  const rawId = data.id_number.trim();
+  const cleanId = rawId.replace(/[\s-]/g, "");
+
+  if (idType.includes("aadhaar")) {
+    if (!/^\d{12}$/.test(cleanId)) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         path: ["id_number"],
-        message: "Aadhaar number must be exactly 12 digits",
+        message: "Aadhaar number must be exactly 12 digits (e.g. 123456789012)",
       });
     }
-  } else if (data.id_proof_type === "PAN card") {
-    const cleanPan = data.id_number.replace(/[\s-]/g, "");
-    if (!/^[A-Z]{5}[0-9]{4}[A-Z]{1}$/i.test(cleanPan)) {
+  } else if (idType.includes("pan")) {
+    if (!/^[A-Z]{5}[0-9]{4}[A-Z]{1}$/i.test(cleanId)) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         path: ["id_number"],
-        message: "Invalid PAN card format (e.g. ABCDE1234F)",
+        message: "PAN must be 10 characters (5 letters, 4 digits, 1 letter, e.g. ABCDE1234F)",
       });
     }
-  } else if (data.id_proof_type === "Driving licence") {
-    // Basic DL validation: 2 letters (state code) followed by 13 digits (e.g. MH1420110012345)
-    if (!/^[A-Z]{2}[0-9]{13}$/i.test(data.id_number.replace(/[\s-]/g, ""))) {
+  } else if (idType.includes("driving") || idType.includes("licence") || idType.includes("license")) {
+    if (!/^[A-Za-z0-9]{10,20}$/.test(cleanId)) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         path: ["id_number"],
-        message: "Invalid Driving Licence format (e.g. MH1420110012345)",
+        message: "Driving Licence must be between 10 to 20 alphanumeric characters (e.g. MH1420110012345)",
+      });
+    }
+  } else if (idType.includes("voter")) {
+    if (!/^[A-Za-z0-9]{10}$/.test(cleanId)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["id_number"],
+        message: "Voter ID must be 10 alphanumeric characters (e.g. ABC1234567)",
+      });
+    }
+  } else if (idType.includes("passport")) {
+    if (!/^[A-Za-z]{1}[0-9]{7}$/.test(cleanId) && !/^[A-Za-z0-9]{8}$/.test(cleanId)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["id_number"],
+        message: "Passport number must be 8 alphanumeric characters (e.g. A1234567)",
       });
     }
   }

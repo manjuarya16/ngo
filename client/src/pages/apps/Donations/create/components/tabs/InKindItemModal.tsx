@@ -96,10 +96,26 @@ const InKindItemModal: React.FC<InKindItemModalProps> = ({
         });
       });
 
-    setFormData((prev: any) => ({
-      ...prev,
-      donation_items: newItems,
-    }));
+    setFormData((prev: any) => {
+      const isProj = Boolean(
+        prev.is_project_specific || (prev.donations || [])[0]?.is_project_specific,
+      );
+      const projId =
+        (prev.is_project_specific ? prev.restricted_project_id : null) ||
+        (prev.donations || [])[0]?.restricted_project_id ||
+        null;
+
+      const itemsWithProject = newItems.map((item) => ({
+        ...item,
+        is_project_specific: isProj,
+        restricted_project_id: isProj ? projId : null,
+      }));
+
+      return {
+        ...prev,
+        donation_items: itemsWithProject,
+      };
+    });
     handleClose();
   };
 

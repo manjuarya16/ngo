@@ -154,7 +154,7 @@ const DailyTab: React.FC<AttendanceTabProps> = (p: any) => {
           ) : (
             <div>
               {p.filteredDailyUsers.map((u: any) => {
-                const uid = u.id;
+                const uid = Number(u.id);
                 const currentStatus = p.bulkDailyMap[uid] || "";
                 const isSelfLogged = p.selfLoggedUserIds instanceof Set
                   ? p.selfLoggedUserIds.has(uid)

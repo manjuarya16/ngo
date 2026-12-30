@@ -193,7 +193,7 @@ const DonationsDashboard = () => {
     colors: [C.success, C.primary],
     plotOptions: { pie: { donut: { size: "65%", labels: { show: true, name: { show: true, fontSize: "14px" }, value: { show: true, fontSize: "22px", fontWeight: 800, formatter: (v) => fmtNumber(Number(v)) }, total: { show: true, label: "Total Items", fontSize: "13px", formatter: (w) => fmtNumber(w.globals.seriesTotals.reduce((a: number, b: number) => a + b, 0)) } } } } },
     labels: byInKindType.map(i => i.label),
-    legend: { position: "bottom", labels: { colors: C.muted }, fontSize: "14px", markers: { size: 6 }, itemMargin: { horizontal: 16 } },
+    legend: { position: "bottom", labels: { colors: C.muted }, fontSize: "14px", markers: { width: 12, height: 12 }, itemMargin: { horizontal: 16 } },
     tooltip: { y: { formatter: (_v: number, opts?: { seriesIndex?: number }) => {
       const item = byInKindType[opts?.seriesIndex ?? 0];
       return `${fmtNumber(item?.quantity ?? 0)} items from ${fmtNumber(item?.count ?? 0)} donations`;
@@ -323,8 +323,8 @@ const DonationsDashboard = () => {
               <thead><tr><th>Donor</th><th>Type</th><th>Status</th><th>KYC</th><th className="num">Contributed</th></tr></thead>
               <tbody>
                 {loading ? <tr><td colSpan={5}><Skel /></td></tr>
-                  : donorRegister.length ? donorRegister.map(donor => (
-                    <tr key={`${donor.donor_id ?? donor.donor_name}`}>
+                  : donorRegister.length ? donorRegister.map((donor, i) => (
+                    <tr key={`${donor.donor_id ?? donor.donor_name}-${i}`}>
                       <td>{donor.donor_name}{donor.duplicate_suspected ? <span className="dn-dup">dup?</span> : null}</td>
                       <td>{donor.donor_type || "-"}</td>
                       <td><Stamp tone={statusClass(donor.status)}>{donor.status || "-"}</Stamp></td>
@@ -388,8 +388,8 @@ const DonationsDashboard = () => {
               <thead><tr><th>Donation Type</th><th className="num">Count</th><th className="num">Total Amount</th><th className="num">Avg. Amount</th></tr></thead>
               <tbody>
                 {loading ? <tr><td colSpan={4}><Skel /></td></tr>
-                  : byType.length ? byType.map(row => (
-                    <tr key={row.label}>
+                  : byType.length ? byType.map((row, i) => (
+                    <tr key={`${row.label}-${i}`}>
                       <td>{row.label}</td>
                       <td className="num">{fmtNumber(row.count)}</td>
                       <td className="num">{fmtCurrency(row.amount)}</td>

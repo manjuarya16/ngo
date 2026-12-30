@@ -194,7 +194,7 @@ const ReceiptsReportsTab: React.FC<DonationRecptProps> = (props) => {
       {
         label: "Receipts",
         value: String(receipts.length),
-        icon: "mgc_receipt_line",
+        icon: "mgc_bill_line",
       },
       {
         label: "In-Kind Items",

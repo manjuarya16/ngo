@@ -31,7 +31,13 @@ export type StockUnit =
   | "INR"
   | "Session";
 
-export type StockInSource = "Purchase" | "Donation" | "Self Purchase" | "Self Entry";
+export type StockInSource =
+  | "Purchase"
+  | "Donation"
+  | "Self Purchase"
+  | "Self Entry"
+  | "Update Master"
+  | "Stock Master";
 
 export type StockOutPurpose =
   | "Monthly Ration"
@@ -56,6 +62,7 @@ export interface StockItem {
   created_at?: string;
   updated_at?: string;
   consumable_type?: string;
+  item_type?: "Consumable" | "Non-Consumable" | "Finance" | string;
   benefit_category_id?: number | string | null;
   benefit_item_id?: number | string | null;
   benefit_category_name?: string;
@@ -338,6 +345,7 @@ export interface StockStore {
   items: StockItem[];
   paginatedItems: StockItem[];
   itemsTotal: number;
+  itemsTotalStockQty: number;
   stockIn: StockIn[];
   stockInTotal: number;
   stockOut: StockOut[];

@@ -73,47 +73,52 @@ html[data-menu-color="gradient"] {
 .menu {
     display: flex;
     flex-direction: column;
-    gap: $menu-item-gap;
-    padding: $menu-item-gap 0;
+    gap: 3px;
+    padding: 4px 0;
 
     .menu-title {
         color: $menu-item-color;
-        font-size: calc($menu-item-font-size * 0.8);
-        padding: $menu-link-padding-y calc($menu-link-padding-x + $menu-item-padding-x);
-        @apply font-medium opacity-75 cursor-default tracking-widest whitespace-nowrap;
+        font-size: 11px !important;
+        font-weight: 700 !important;
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+        padding: 14px 16px 4px;
+        @apply opacity-75 cursor-default whitespace-nowrap;
     }
 
     >.menu-item {
-        padding: 0 $menu-item-padding-x;
+        padding: 0 10px;
     }
 
     .menu-item {
         .menu-link {
             color: $menu-item-color;
-            gap: $menu-link-item-gap;
-            padding: $menu-link-padding-y $menu-link-padding-x;
-            @apply relative flex items-center transition-all whitespace-nowrap rounded-lg bg-transparent;
+            gap: 10px;
+            font-size: 13.5px !important;
+            font-weight: 500;
+            padding: 8px 12px;
+            @apply relative flex items-center transition-all rounded-xl bg-transparent;
             width: 100%;
             min-width: 0;
 
             >.menu-icon {
-                width: $menu-item-icon-size;
-                height: $menu-item-icon-size;
-                font-size: $menu-item-icon-size;
-                line-height: $menu-item-icon-size;
+                width: 18px;
+                height: 18px;
+                font-size: 18px;
+                line-height: 18px;
                 @apply transition-all;
 
                 svg {
-                    width: $menu-item-icon-size;
-                    height: $menu-item-icon-size;
+                    width: 18px;
+                    height: 18px;
                     stroke: inherit;
                 }
             }
 
             >.menu-text {
-                font-size: $menu-item-font-size;
-                line-height: $menu-item-font-size;
-                @apply whitespace-nowrap transition-all;
+                font-size: 13.5px !important;
+                line-height: 1.35 !important;
+                @apply transition-all;
             }
 
             >.menu-arrow {
@@ -163,19 +168,19 @@ html[data-menu-color="gradient"] {
 
     // Sub Level Menu
     .sub-menu {
-        @apply w-full overflow-hidden transition-all duration-300;
-        padding-inline-start: calc($menu-item-icon-size + $menu-link-item-gap);
+        @apply w-full overflow-hidden transition-all duration-200;
+        padding-inline-start: 0 !important;
 
         .menu-item:first-of-type {
-            margin-top: calc($menu-link-padding-y * 0.5);
+            margin-top: 2px;
         }
 
         .menu-item:last-of-type {
-            margin-bottom: calc($menu-link-padding-y * 0.5);
+            margin-bottom: 2px;
         }
 
         .sub-menu {
-            padding-inline-start: calc($menu-item-icon-size);
+            padding-inline-start: 0 !important;
         }
     }
 }

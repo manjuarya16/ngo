@@ -7,6 +7,13 @@ const organizationRouter = Router();
 const { jwtAuth } = passportAuth;
 
 organizationRouter.get(
+  "/public/branding",
+  (req: Request, res: Response) => {
+    organizationService.getPublicBranding(req, res);
+  },
+);
+
+organizationRouter.get(
   "/",
   jwtAuth,
   checkAuth,

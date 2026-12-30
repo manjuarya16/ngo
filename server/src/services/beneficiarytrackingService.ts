@@ -9,6 +9,7 @@ import type {
 } from "@src/interfaces/beneficiarytrackingInterface";
 import type { BeneficiaryTrackingListItem } from "@src/interfaces/beneficiaryTrackingListInterface";
 import HttpStatusCodes from "@src/common/constants/HttpStatusCodes";
+import { getActiveOrganizationId } from "@src/common/util/tenantHelper";
 
 const logger = pino();
 
@@ -104,7 +105,11 @@ const createTrackingRecord = async (
     ];
 
     if ((unit ?? "").toUpperCase() === "INR" && Number(quantity) > 0) {
-      const fundSummaryRes = await connection.query(`SELECT * FROM public.fn_get_ngo_funds_summary()`);
+      const orgId = getActiveOrganizationId(req);
+      const fundSummaryRes = await connection.query(
+        `SELECT * FROM public.fn_get_ngo_funds_summary($1::bigint)`,
+        [orgId],
+      );
       if (fundSummaryRes.rowCount && fundSummaryRes.rowCount > 0) {
         const summary = fundSummaryRes.rows[0];
         const availableBalance = Number(summary.total_received_all_time) - Number(summary.total_spent_all_time);
@@ -131,10 +136,19 @@ const createTrackingRecord = async (
       return;
     }
 
+    const orgId = getActiveOrganizationId(req);
+    const trackingId = dbResult.tracking_id || dbResult.id;
+    if (trackingId && orgId !== null) {
+      await connection.query(
+        "SELECT public.fn_assign_organization('beneficiary_tracking', $1::bigint, $2::bigint, 'tracking_id')",
+        [trackingId, orgId],
+      );
+    }
+
     // Auto-create fund expense entry for Financial Assistance (unit = INR)
     if ((unit ?? "").toUpperCase() === "INR" && Number(quantity) > 0) {
       const description = `Financial Assistance - Beneficiary ID ${Number(resolvedBeneficiaryId)}${remarks ? " (" + remarks + ")" : ""}`;
-      await connection.query(
+      const fundTxnRes = await connection.query(
         `SELECT * FROM public.fn_add_ngo_fund_transaction($1, $2, $3, $4, $5, $6, $7)`,
         [
           distribution_date,
@@ -146,6 +160,12 @@ const createTrackingRecord = async (
           payment_mode ?? null,
         ],
       );
+      if (orgId !== null && fundTxnRes.rows[0]?.id) {
+        await connection.query(
+          "SELECT public.fn_assign_organization('ngo_fund_transactions', $1::bigint, $2::bigint)",
+          [fundTxnRes.rows[0].id, orgId],
+        );
+      }
     }
 
     await connection.query("COMMIT");
@@ -260,7 +280,11 @@ const updateTrackingRecord = async (
       const additionalRequired = Number(quantity) - oldQty;
 
       if (additionalRequired > 0) {
-        const fundSummaryRes = await connection.query(`SELECT * FROM public.fn_get_ngo_funds_summary()`);
+        const orgId = getActiveOrganizationId(req);
+        const fundSummaryRes = await connection.query(
+          `SELECT * FROM public.fn_get_ngo_funds_summary($1::bigint)`,
+          [orgId],
+        );
         if (fundSummaryRes.rowCount && fundSummaryRes.rowCount > 0) {
           const summary = fundSummaryRes.rows[0];
           const availableBalance = Number(summary.total_received_all_time) - Number(summary.total_spent_all_time);
@@ -581,12 +605,19 @@ const getBeneficiaryTrackingList = async (
   try {
     connection = await pool.connect();
 
-    const query = `SELECT * FROM public.get_beneficiary_tracking_list()`;
-    const result = await connection.query<BeneficiaryTrackingListItem>(query);
+    const orgId = getActiveOrganizationId(req);
+    const query = `SELECT * FROM public.get_beneficiary_tracking_list($1)`;
+    const result = await connection.query<BeneficiaryTrackingListItem>(query, [orgId]);
+    let rows = result.rows;
+    if (orgId !== null) {
+      rows = rows.filter(
+        (r: any) => r.organization_id === null || Number(r.organization_id) === orgId,
+      );
+    }
 
     res.status(HttpStatusCodes.OK).json({
       success: true,
-      data: result.rows,
+      data: rows,
     });
   } catch (error: any) {
     logger.error(error, "Error fetching beneficiary tracking list");
@@ -611,18 +642,21 @@ const getCategoryReport = async (
 
   try {
     connection = await pool.connect();
+    const orgId = getActiveOrganizationId(req);
     const { from_date, to_date, category_id } =
       req.body as TrackingReportFilter;
 
     const query = `SELECT * FROM public.get_category_report(
       $1::DATE,
       $2::DATE,
-      $3::BIGINT
+      $3::BIGINT,
+      $4::BIGINT
     )`;
     const result = await connection.query(query, [
       from_date ?? null,
       to_date ?? null,
       category_id ?? null,
+      orgId,
     ]);
 
     res.status(HttpStatusCodes.OK).json({
@@ -649,17 +683,20 @@ const getItemReport = async (req: Request, res: Response): Promise<void> => {
 
   try {
     connection = await pool.connect();
+    const orgId = getActiveOrganizationId(req);
     const { from_date, to_date, item_id } = req.body as TrackingReportFilter;
 
     const query = `SELECT * FROM public.get_item_report(
       $1::DATE,
       $2::DATE,
-      $3::BIGINT
+      $3::BIGINT,
+      $4::BIGINT
     )`;
     const result = await connection.query(query, [
       from_date ?? null,
       to_date ?? null,
       item_id ?? null,
+      orgId,
     ]);
 
     res.status(HttpStatusCodes.OK).json({
@@ -686,15 +723,18 @@ const getDateReport = async (req: Request, res: Response): Promise<void> => {
 
   try {
     connection = await pool.connect();
+    const orgId = getActiveOrganizationId(req);
     const { from_date, to_date } = req.body as TrackingReportFilter;
 
     const query = `SELECT * FROM public.get_date_report(
       $1::DATE,
-      $2::DATE
+      $2::DATE,
+      $3::BIGINT
     )`;
     const result = await connection.query(query, [
       from_date ?? null,
       to_date ?? null,
+      orgId,
     ]);
 
     res.status(HttpStatusCodes.OK).json({
@@ -724,15 +764,18 @@ const getNGODistributionSummary = async (
 
   try {
     connection = await pool.connect();
+    const orgId = getActiveOrganizationId(req);
     const { from_date, to_date } = req.body as TrackingReportFilter;
 
     const query = `SELECT * FROM public.get_ngo_distribution_summary(
       $1::DATE,
-      $2::DATE
+      $2::DATE,
+      $3::BIGINT
     )`;
     const result = await connection.query(query, [
       from_date ?? null,
       to_date ?? null,
+      orgId,
     ]);
 
     res.status(HttpStatusCodes.OK).json({
@@ -763,10 +806,11 @@ const getTopItems = async (
 
   try {
     connection = await pool.connect();
+    const orgId = getActiveOrganizationId(req);
     
     // Calculate the top 5 distributed items by total quantity from tracking table
-    const query = `SELECT * FROM public.fn_get_top_distributed_items()`;
-    const result = await connection.query(query);
+    const query = `SELECT * FROM public.fn_get_top_distributed_items($1::BIGINT)`;
+    const result = await connection.query(query, [orgId]);
 
     res.status(HttpStatusCodes.OK).json({
       success: true,

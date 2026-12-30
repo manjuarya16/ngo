@@ -23,6 +23,12 @@ export const addDonationRow = (config: DonationRowConfig) => {
   const receiptNo =
     formData.receipt_no || `DON-${Date.now().toString().slice(-8)}`;
 
+  // Determine project-specificity strictly from the checkbox flag.
+  // Do NOT use `|| formData.restricted_project_id` as a fallback — that would
+  // incorrectly mark this row as project-specific when the user unchecked the
+  // checkbox but a previous row had set restricted_project_id on the form state.
+  const isProjectSpecific = Boolean(formData.is_project_specific);
+
   const donationRow = {
     donation_number: receiptNo,
     donation_date: formData.donation_date || "",
@@ -35,16 +41,14 @@ export const addDonationRow = (config: DonationRowConfig) => {
     donation_category: formData.donation_category || "",
     is_80g_applicable: formData.is_80g_applicable || "No",
     is_fcra_donation: formData.is_fcra_donation || "No",
-    is_project_specific: Boolean(
-      formData.is_project_specific || formData.restricted_project_id,
-    ),
-    restricted_project_id: formData.is_project_specific
+    is_project_specific: isProjectSpecific,
+    restricted_project_id: isProjectSpecific
       ? formData.restricted_project_id || ""
       : "",
-    restricted_project_name: formData.is_project_specific
+    restricted_project_name: isProjectSpecific
       ? formData.restricted_project_name || formData.project_linked || ""
       : "",
-    project_linked: formData.is_project_specific
+    project_linked: isProjectSpecific
       ? formData.project_linked || formData.restricted_project_name || ""
       : "",
   };
@@ -134,6 +138,32 @@ export const editDonationPaymentRow = (
     ) || {};
   const amount: any = donation.amount || payment.amount;
 
+  const isProj =
+    donation.is_project_specific !== undefined
+      ? Boolean(donation.is_project_specific)
+      : Boolean(
+          formData.is_project_specific ||
+            formData.restricted_project_id ||
+            (formData.donations || []).some((d: any) =>
+              Boolean(d.is_project_specific || d.restricted_project_id),
+            ),
+        );
+  const projId =
+    donation.restricted_project_id ||
+    formData.restricted_project_id ||
+    (formData.donations || []).find((d: any) => d.restricted_project_id)
+      ?.restricted_project_id ||
+    "";
+  const projName =
+    donation.restricted_project_name ||
+    donation.project_linked ||
+    formData.restricted_project_name ||
+    formData.project_linked ||
+    (formData.donations || []).find(
+      (d: any) => d.restricted_project_name || d.project_linked,
+    )?.restricted_project_name ||
+    "";
+
   setFormData((prev) => ({
     ...prev,
     receipt_no: donation.donation_number || payment.donation_no || "",
@@ -152,13 +182,10 @@ export const editDonationPaymentRow = (
     financial_year: donation.financial_year || "",
     is_80g_applicable: donation.is_80g_applicable || "No",
     is_fcra_donation: donation.is_fcra_donation || "No",
-    is_project_specific: Boolean(
-      donation.is_project_specific || donation.restricted_project_id,
-    ),
-    restricted_project_id: donation.restricted_project_id || "",
-    restricted_project_name: donation.restricted_project_name || "",
-    project_linked:
-      donation.project_linked || donation.restricted_project_name || "",
+    is_project_specific: isProj,
+    restricted_project_id: isProj ? projId : "",
+    restricted_project_name: isProj ? projName : "",
+    project_linked: isProj ? projName : "",
     cheque_number: payment.cheque_number || "",
     cheque_date: payment.cheque_date || "",
     bank_name: payment.bank_name || "",

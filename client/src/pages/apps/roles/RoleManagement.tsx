@@ -34,14 +34,27 @@ const getBranchStyle = (branchType?: string) =>
   BRANCH_STYLES[branchType as keyof typeof BRANCH_STYLES] ??
   BRANCH_STYLES["HQ"];
 
+const isProtectedRole = (role: Role) => {
+  const name = String(role.name || "").toLowerCase().trim();
+  const isVolunteer =
+    name.includes("volunteer") &&
+    !name.includes("coordinator") &&
+    !name.includes("cordinator");
+  // Protect core system role IDs (1 and 10), volunteer roles, and root Admin roles
+  return isVolunteer || Number(role.id) === 1 || Number(role.id) === 10 || (role.parent_role_id === null && name === "admin");
+};
+
 const buildRoleTree = (flatRoles: Role[]): RoleNode[] => {
   const byId: Record<number, RoleNode> = {};
   flatRoles.forEach((r) => (byId[r.id] = { ...r, children: [] }));
   const roots: RoleNode[] = [];
   flatRoles.forEach((r) => {
-    const parentId = r.parent_role_id;
-    if (parentId && byId[parentId]) byId[parentId].children.push(byId[r.id]);
-    else roots.push(byId[r.id]);
+    const parentId = r.parent_role_id ? Number(r.parent_role_id) : null;
+    if (parentId && parentId !== Number(r.id) && byId[parentId]) {
+      byId[parentId].children.push(byId[r.id]);
+    } else {
+      roots.push(byId[r.id]);
+    }
   });
   return roots;
 };
@@ -85,30 +98,30 @@ const StatCard = ({
   label,
   value,
   icon,
+  borderColor,
   iconBg,
   iconColor,
 }: {
   label: string;
   value: string | number;
   icon: string;
+  borderColor: string;
   iconBg: string;
   iconColor: string;
 }) => (
-  <div className="card">
-    <div className="p-4 flex items-center gap-4">
+  <div className={`card border-b-4 ${borderColor}`}>
+    <div className="p-5 flex items-center justify-between">
+      <div>
+        <p className="text-gray-500 text-sm dark:text-gray-400 mb-1">{label}</p>
+        <h3 className="text-3xl font-bold text-gray-800 dark:text-gray-100">
+          {value}
+        </h3>
+      </div>
       <div
-        className="w-11 h-11 rounded-xl flex items-center justify-center flex-shrink-0"
+        className="w-14 h-14 rounded-2xl inline-flex items-center justify-center"
         style={{ background: iconBg }}
       >
-        <i className={`${icon} text-2xl`} style={{ color: iconColor }} />
-      </div>
-      <div>
-        <p className="text-xs uppercase tracking-wide text-gray-500 dark:text-gray-400 mb-1">
-          {label}
-        </p>
-        <p className="text-2xl font-medium text-gray-800 dark:text-gray-100 leading-none">
-          {value}
-        </p>
+        <i className={`${icon} text-3xl`} style={{ color: iconColor }} />
       </div>
     </div>
   </div>
@@ -284,7 +297,7 @@ const PaginationControls = ({
 
 // ─── Main component ───────────────────────────────────────────────────────────
 
-export const RoleManagement = () => {
+export const RoleManagement: React.FC<{ isSuperAdminMode?: boolean }> = ({ isSuperAdminMode = false }) => {
   const navigate = useNavigate();
   const { user: currentUser } = useAuthorization();
   const { roles, loading, deleteRole, fetchRoles } = useRoleStore();
@@ -294,11 +307,13 @@ export const RoleManagement = () => {
   const [allCollapsed, setAllCollapsed] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
 
-  const { can_add, can_update, can_delete } = useModuleAccess("roles");
+  const { can_add, can_update, can_delete } = useModuleAccess(
+    isSuperAdminMode ? "admin-roles" : "roles"
+  );
 
   useEffect(() => {
-    fetchRoles();
-  }, [fetchRoles]);
+    fetchRoles(true, isSuperAdminMode);
+  }, [isSuperAdminMode]);
 
   // ── Tree helpers ──────────────────────────────────────────────────────────
 
@@ -371,6 +386,14 @@ export const RoleManagement = () => {
   };
 
   const handleDelete = async (id: number, name: string) => {
+    const targetRole = roles.find((r) => r.id === id);
+    if (targetRole && isProtectedRole(targetRole)) {
+      await showInfoAlert(
+        "Cannot delete role",
+        `Role "${name}" is a core role and cannot be deleted.`,
+      );
+      return;
+    }
     // Prevent deleting a role that has child roles
     if (hasChildren(id)) {
       await showInfoAlert(
@@ -399,15 +422,16 @@ export const RoleManagement = () => {
       <PageBreadcrumb
         name="Role Management"
         title="Role Management"
-        breadCrumbItems={["Konrix", "Roles"]}
+        breadCrumbItems={["Management", "Roles"]}
       />
 
       {/* ── Stat cards ── */}
-      <div className="grid lg:grid-cols-3 md:grid-cols-2 grid-cols-1 gap-4 mb-6">
+      <div className="grid lg:grid-cols-3 md:grid-cols-2 grid-cols-1 gap-6 mb-6">
         <StatCard
           label="Total Roles"
           value={stats.total}
           icon="mgc_user_shield_2_line"
+          borderColor="border-blue-500 dark:border-blue-400"
           iconBg="#E6F1FB"
           iconColor="#185FA5"
         />
@@ -415,6 +439,7 @@ export const RoleManagement = () => {
           label="Max Depth"
           value={`L${stats.maxDepth}`}
           icon="mgc_tree_line"
+          borderColor="border-amber-500 dark:border-amber-400"
           iconBg="#FAEEDA"
           iconColor="#854F0B"
         />
@@ -422,6 +447,7 @@ export const RoleManagement = () => {
           label="Branch Types"
           value={stats.branches}
           icon="mgc_building_1_line"
+          borderColor="border-emerald-500 dark:border-emerald-400"
           iconBg="#E1F5EE"
           iconColor="#0F6E56"
         />
@@ -430,57 +456,57 @@ export const RoleManagement = () => {
       {/* ── Table card ── */}
       <div className="card overflow-hidden">
         {/* Toolbar */}
-        <div className="flex flex-wrap justify-between items-center gap-3 px-5 py-4 border-b border-gray-200 dark:border-gray-700">
-          <div className="flex flex-col sm:flex-row sm:items-center sm:gap-4 gap-2">
+        <div className="p-5 border-b border-gray-200 dark:border-gray-700">
+          <div className="flex flex-wrap items-center justify-between gap-4">
             <div className="flex items-center gap-2">
               {can_add && (
                 <button
-                  onClick={() => navigate("/management/roles/create")}
-                  className="btn bg-blue-600 text-white hover:bg-blue-700 text-sm font-medium flex items-center gap-2"
+                  onClick={() => navigate(isSuperAdminMode ? "/admin/roles/create" : "/management/roles/create")}
+                  className="btn btn-primary"
                 >
-                  <i className="mgc_add_circle_line" /> Add Role
+                  <i className="mgc_add_line text-base" />
+                  <span>Add Role</span>
                 </button>
               )}
               <button
                 onClick={toggleAll}
-                className="btn bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-600 text-sm flex items-center gap-2"
+                className="btn btn-sm btn-light"
               >
                 <i
                   className={
                     allCollapsed ? "mgc_expand_line" : "mgc_collapse_line"
                   }
                 />
-                {allCollapsed ? "Expand all" : "Collapse all"}
+                <span>{allCollapsed ? "Expand all" : "Collapse all"}</span>
               </button>
             </div>
-          </div>
 
-          {/* ── Search ── */}
-          <div className="relative">
-            <input
-              type="text"
-              placeholder="Search by name"
-              value={searchQuery}
-              onChange={(e) => {
-                setSearchQuery(e.target.value);
-                setCurrentPage(1);
-              }}
-              className="form-input w-full pe-10 text-sm"
-            />
-            <span className="absolute inset-y-0 end-3 flex items-center text-slate-400">
-              {searchQuery ? (
+            {/* ── Search ── */}
+            <div className="relative min-w-[200px] max-w-xs">
+              <i className="mgc_search_line absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 text-sm pointer-events-none" />
+              <input
+                type="text"
+                placeholder="Search by name..."
+                value={searchQuery}
+                onChange={(e) => {
+                  setSearchQuery(e.target.value);
+                  setCurrentPage(1);
+                }}
+                className="form-input pl-9 pr-8 text-xs h-9 w-full rounded-lg"
+              />
+              {searchQuery && (
                 <button
+                  type="button"
                   onClick={() => {
                     setSearchQuery("");
                     setCurrentPage(1);
                   }}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 text-xs"
                 >
-                  <i className="mgc_close_line text-lg" />
+                  <i className="mgc_close_line" />
                 </button>
-              ) : (
-                <i className="mgc_search_line text-lg" />
               )}
-            </span>
+            </div>
           </div>
         </div>
 
@@ -534,7 +560,7 @@ export const RoleManagement = () => {
                       </p>
                       {!searchQuery && (
                         <button
-                          onClick={() => navigate("/management/roles/create")}
+                          onClick={() => navigate(isSuperAdminMode ? "/admin/roles/create" : "/management/roles/create")}
                           className="btn btn-sm bg-blue-600 text-white hover:bg-blue-700 mt-1"
                         >
                           Add first role
@@ -628,39 +654,47 @@ export const RoleManagement = () => {
 
                       {/* Actions */}
                       <td className="py-3 px-4 text-center">
-                        <div className="flex items-center justify-center gap-1">
+                        <div className="flex items-center justify-center gap-1.5">
                           <button
+                            type="button"
                             onClick={() =>
-                              navigate(`/management/roles/view/${role.id}`)
+                              navigate(
+                                isSuperAdminMode
+                                  ? `/admin/roles/view/${role.id}`
+                                  : `/management/roles/view/${role.id}`
+                              )
                             }
                             title="View"
-                            className="w-7 h-7 rounded-lg flex items-center justify-center text-blue-500 hover:bg-blue-50 dark:hover:bg-blue-900/30 transition-colors"
+                            className="p-1.5 rounded-lg text-sky-600 hover:bg-sky-600 hover:text-white dark:text-sky-400 dark:hover:bg-sky-600 transition inline-flex items-center justify-center"
                           >
                             <i className="mgc_eye_2_line text-base" />
                           </button>
                           {can_update && (
                             <button
+                              type="button"
                               onClick={() =>
-                                navigate(`/management/roles/edit/${role.id}`)
+                                navigate(
+                                  isSuperAdminMode
+                                    ? `/admin/roles/edit/${role.id}`
+                                    : `/management/roles/edit/${role.id}`
+                                )
                               }
                               title="Edit"
-                              className="w-7 h-7 rounded-lg flex items-center justify-center text-amber-500 hover:bg-amber-50 dark:hover:bg-amber-900/30 transition-colors"
+                              className="p-1.5 rounded-lg text-teal-600 hover:bg-teal-600 hover:text-white dark:text-teal-400 dark:hover:bg-teal-600 transition inline-flex items-center justify-center"
                             >
                               <i className="mgc_edit_line text-base" />
                             </button>
                           )}
-                          {can_delete &&
-                            Number(role.id) !== 10 &&
-                            Number(role.id) !== 1 &&
-                            !kids && (
-                              <button
-                                onClick={() => handleDelete(role.id, role.name)}
-                                title="Delete"
-                                className="w-7 h-7 rounded-lg flex items-center justify-center text-red-500 hover:bg-red-50 dark:hover:bg-red-900/30 transition-colors"
-                              >
-                                <i className="mgc_delete_line text-base" />
-                              </button>
-                            )}
+                          {can_delete && !isProtectedRole(role) && !kids && (
+                            <button
+                              type="button"
+                              onClick={() => handleDelete(role.id, role.name)}
+                              title="Delete"
+                              className="p-1.5 rounded-lg text-rose-600 hover:bg-rose-600 hover:text-white dark:text-rose-400 dark:hover:bg-rose-600 transition inline-flex items-center justify-center"
+                            >
+                              <i className="mgc_delete_line text-base" />
+                            </button>
+                          )}
                         </div>
                       </td>
                     </tr>

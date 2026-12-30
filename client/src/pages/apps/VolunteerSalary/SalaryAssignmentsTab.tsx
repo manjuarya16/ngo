@@ -1,6 +1,7 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { useAuthStore } from "@/store";
 import { useVolunteerAttendanceStore } from "@/store/volunteerAttendanceStore";
+import { showErrorAlert, showSuccessAlert } from "@/utils/swalAlert";
 import type {
   SalaryAssignableUser,
   SalaryUserType,
@@ -62,9 +63,7 @@ const needsChequeDetails = (paymentMode?: string | null) =>
 
 const needsUpiDetails = (paymentMode?: string | null) => paymentMode === "UPI";
 
-const SalaryAssignmentsTab: React.FC<{ initialUserId?: number }> = ({
-  initialUserId,
-}) => {
+const SalaryAssignmentsTab: React.FC = () => {
   const { user } = useAuthStore();
   const {
     loading,
@@ -81,7 +80,6 @@ const SalaryAssignmentsTab: React.FC<{ initialUserId?: number }> = ({
   const [searchQuery, setSearchQuery] = useState("");
   const [typeFilter, setTypeFilter] = useState("");
   const [formData, setFormData] = useState<UserSalaryAssignment>(emptyForm);
-  const hasOpenedInitialUser = useRef(false);
 
   useEffect(() => {
     fetchSalaryAssignableUsers();
@@ -94,27 +92,35 @@ const SalaryAssignmentsTab: React.FC<{ initialUserId?: number }> = ({
     return map;
   }, [salaryAssignableUsers]);
 
-  useEffect(() => {
-    const userOption = initialUserId ? usersById.get(initialUserId) : undefined;
-    if (!userOption || showForm || hasOpenedInitialUser.current) return;
+  const allUserRows = useMemo(() => {
+    return salaryAssignableUsers.map((u) => {
+      const existing = salaryAssignments.find((a) => Number(a.user_id) === Number(u.user_id));
+      if (existing) {
+        return { ...existing, is_custom: true };
+      }
+      return {
+        id: undefined as number | undefined,
+        user_id: Number(u.user_id),
+        user_name: u.user_name,
+        user_email: u.user_email,
+        role_name: u.role_name || "Member",
+        user_type: (u.assigned_user_type || u.inferred_user_type || "staff") as SalaryUserType,
+        base_amount: Number(u.assigned_base_amount || 0),
+        transport_allowance: Number(u.assigned_transport_allowance || 0),
+        medical_allowance: Number(u.assigned_medical_allowance || 0),
+        special_allowance: Number(u.assigned_special_allowance || 0),
+        overtime_rate: u.assigned_overtime_rate ? Number(u.assigned_overtime_rate) : null,
+        effective_from: today,
+        effective_to: "",
+        pf_applicable: null,
+        esi_applicable: null,
+        payment_mode: "Bank Transfer",
+        is_custom: false,
+      };
+    });
+  }, [salaryAssignableUsers, salaryAssignments]);
 
-    hasOpenedInitialUser.current = true;
-
-    setFormData((prev) => ({
-      ...prev,
-      user_id: initialUserId!,
-      user_type:
-        userOption.assigned_user_type || userOption.inferred_user_type || "staff",
-      base_amount: Number(userOption.assigned_base_amount || 0),
-      transport_allowance: Number(userOption.assigned_transport_allowance || 0),
-      medical_allowance: Number(userOption.assigned_medical_allowance || 0),
-      special_allowance: Number(userOption.assigned_special_allowance || 0),
-      overtime_rate: Number(userOption.assigned_overtime_rate || 0) || null,
-    }));
-    setShowForm(true);
-  }, [initialUserId, usersById, showForm]);
-
-  const filteredAssignments = salaryAssignments.filter((assignment) => {
+  const filteredAssignments = allUserRows.filter((assignment) => {
     const haystack = `${assignment.user_name || ""} ${assignment.user_email || ""} ${assignment.role_name || ""}`.toLowerCase();
     return (
       (!searchQuery || haystack.includes(searchQuery.toLowerCase())) &&
@@ -130,14 +136,23 @@ const SalaryAssignmentsTab: React.FC<{ initialUserId?: number }> = ({
         ? "Daily Wage Rate"
         : "Monthly Stipend";
 
-  const openForm = (assignment?: UserSalaryAssignment) => {
-    if (assignment) {
+  const openForm = (assignment?: any) => {
+    if (assignment && assignment.is_custom && assignment.id) {
       setEditingId(Number(assignment.id));
       setFormData({
         ...emptyForm,
         ...assignment,
         effective_from: assignment.effective_from?.slice(0, 10) || today,
         effective_to: assignment.effective_to ? assignment.effective_to.slice(0, 10) : "",
+      });
+    } else if (assignment) {
+      setEditingId(null);
+      setFormData({
+        ...emptyForm,
+        ...assignment,
+        user_id: Number(assignment.user_id),
+        effective_from: today,
+        effective_to: "",
       });
     } else {
       setEditingId(null);
@@ -183,38 +198,92 @@ const SalaryAssignmentsTab: React.FC<{ initialUserId?: number }> = ({
 
   const handleSave = async () => {
     if (!formData.user_id) {
-      alert("Please select a user");
+      showErrorAlert("Validation Error", "Please select a member.");
       return;
     }
     if (!formData.effective_from) {
-      alert("Please select an effective from date");
+      showErrorAlert("Validation Error", "Please select an effective from date.");
+      return;
+    }
+    if (formData.effective_to && formData.effective_to < formData.effective_from) {
+      showErrorAlert("Validation Error", "Effective To date cannot be before Effective From date.");
       return;
     }
     if (Number(formData.base_amount) <= 0) {
-      alert(`Please enter ${amountLabel.toLowerCase()}`);
+      showErrorAlert("Validation Error", `Please enter a valid positive amount for ${amountLabel.toLowerCase()}.`);
       return;
     }
 
-    await saveUserSalaryAssignment({
-      ...formData,
-      id: editingId || undefined,
-      base_amount: Number(formData.base_amount),
-      transport_allowance: Number(formData.transport_allowance || 0),
-      medical_allowance: Number(formData.medical_allowance || 0),
-      special_allowance: Number(formData.special_allowance || 0),
-      overtime_rate: formData.overtime_rate ? Number(formData.overtime_rate) : null,
-      effective_to: formData.effective_to || null,
-      created_by: Number(user?.id || 1),
-    });
-    await Promise.all([fetchAllUserSalaryAssignments(), fetchSalaryAssignableUsers()]);
-    closeForm();
+    // Validate PAN format if provided
+    if (formData.pan_number && formData.pan_number.trim() !== "") {
+      const panRegex = /^[A-Z]{5}[0-9]{4}[A-Z]{1}$/;
+      if (!panRegex.test(formData.pan_number.trim().toUpperCase())) {
+        showErrorAlert("Invalid PAN Number", "PAN must be a valid 10-character code (e.g. ABCDE1234F).");
+        return;
+      }
+    }
+
+    // Validate IFSC format if provided or needed
+    if (formData.ifsc_code && formData.ifsc_code.trim() !== "") {
+      const ifscRegex = /^[A-Z]{4}0[A-Z0-9]{6}$/;
+      if (!ifscRegex.test(formData.ifsc_code.trim().toUpperCase())) {
+        showErrorAlert("Invalid IFSC Code", "IFSC must be a valid 11-character code (e.g. SBIN0001234).");
+        return;
+      }
+    }
+
+    // Validate Bank Account Number
+    if (formData.bank_account_number && formData.bank_account_number.trim() !== "") {
+      const accRegex = /^\d{9,18}$/;
+      if (!accRegex.test(formData.bank_account_number.trim())) {
+        showErrorAlert("Invalid Account Number", "Bank account number must be numeric and between 9 to 18 digits.");
+        return;
+      }
+    }
+
+    // Validate UPI ID
+    if (formData.upi_id && formData.upi_id.trim() !== "") {
+      const upiRegex = /^[\w.\-_]{2,256}@[a-zA-Z]{2,64}$/;
+      if (!upiRegex.test(formData.upi_id.trim())) {
+        showErrorAlert("Invalid UPI ID", "UPI ID must be in valid format (e.g. username@bank).");
+        return;
+      }
+    }
+
+    try {
+      await saveUserSalaryAssignment({
+        ...formData,
+        id: editingId || undefined,
+        base_amount: Number(formData.base_amount),
+        transport_allowance: Number(formData.transport_allowance || 0),
+        medical_allowance: Number(formData.medical_allowance || 0),
+        special_allowance: Number(formData.special_allowance || 0),
+        overtime_rate: formData.overtime_rate ? Number(formData.overtime_rate) : null,
+        pan_number: formData.pan_number ? formData.pan_number.trim().toUpperCase() : null,
+        ifsc_code: formData.ifsc_code ? formData.ifsc_code.trim().toUpperCase() : null,
+        bank_account_number: formData.bank_account_number ? formData.bank_account_number.trim() : null,
+        upi_id: formData.upi_id ? formData.upi_id.trim() : null,
+        effective_to: formData.effective_to || null,
+        created_by: Number(user?.id || 1),
+      });
+      showSuccessAlert("Success", "Salary assignment saved successfully.");
+      await Promise.all([fetchAllUserSalaryAssignments(), fetchSalaryAssignableUsers()]);
+      closeForm();
+    } catch (err: any) {
+      showErrorAlert("Save Failed", err.response?.data?.message || err.message || "Failed to save salary assignment.");
+    }
   };
 
   const handleDelete = async (id?: number) => {
     if (!id) return;
     if (!confirm("Are you sure you want to delete this salary assignment?")) return;
-    await deleteUserSalaryAssignment(Number(id));
-    await Promise.all([fetchAllUserSalaryAssignments(), fetchSalaryAssignableUsers()]);
+    try {
+      await deleteUserSalaryAssignment(Number(id));
+      showSuccessAlert("Deleted", "Salary assignment deleted.");
+      await Promise.all([fetchAllUserSalaryAssignments(), fetchSalaryAssignableUsers()]);
+    } catch (err: any) {
+      showErrorAlert("Delete Failed", err.response?.data?.message || err.message || "Failed to delete salary assignment.");
+    }
   };
 
   return (
@@ -554,7 +623,7 @@ const SalaryAssignmentsTab: React.FC<{ initialUserId?: number }> = ({
                 ) : filteredAssignments.map((assignment, idx) => {
                   const isActive = !assignment.effective_to || new Date(assignment.effective_to) >= new Date();
                   return (
-                    <tr key={assignment.id} className="hover:bg-gray-50 dark:hover:bg-gray-800/50 transition-colors">
+                    <tr key={assignment.id || assignment.user_id} className="hover:bg-gray-50 dark:hover:bg-gray-800/50 transition-colors">
                       <td className="px-4 py-3 text-gray-500">{idx + 1}</td>
                       <td className="px-4 py-3">
                         <div className="font-semibold text-gray-800 dark:text-gray-200 text-sm">{assignment.user_name}</div>
@@ -586,29 +655,32 @@ const SalaryAssignmentsTab: React.FC<{ initialUserId?: number }> = ({
                       <td className="px-4 py-3 text-gray-600 dark:text-gray-400">{assignment.payment_mode || "-"}</td>
                       <td className="px-4 py-3">
                         <span className={`px-2.5 py-1 rounded-full text-[11px] font-semibold ${
-                          isActive
-                            ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-400"
-                            : "bg-gray-100 text-gray-500 dark:bg-gray-800 dark:text-gray-400"
+                          (assignment as any).is_custom
+                            ? (isActive ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-400" : "bg-gray-100 text-gray-500 dark:bg-gray-800 dark:text-gray-400")
+                            : "bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-400"
                         }`}>
-                          {isActive ? "Active" : "Expired"}
+                          {(assignment as any).is_custom ? (isActive ? "Custom Active" : "Expired") : "Org Default"}
                         </span>
                       </td>
                       <td className="px-4 py-3">
                         <div className="flex items-center gap-2">
                           <button
                             onClick={() => openForm(assignment)}
-                            className="px-2 py-1 text-xs font-medium rounded bg-blue-50 text-blue-700 hover:bg-blue-100 dark:bg-blue-900/30 dark:text-blue-400 dark:hover:bg-blue-900/50 transition-colors"
-                            title="Edit"
+                            className="px-2.5 py-1 text-xs font-medium rounded-lg bg-blue-50 text-blue-700 hover:bg-blue-100 dark:bg-blue-900/30 dark:text-blue-400 dark:hover:bg-blue-900/50 transition-colors flex items-center gap-1"
+                            title={(assignment as any).is_custom ? "Edit Assignment" : "Assign Custom Salary"}
                           >
-                            <i className="mgc_edit_line" />
+                            <i className={(assignment as any).is_custom ? "mgc_edit_line" : "mgc_add_line"} />
+                            <span>{(assignment as any).is_custom ? "Edit" : "Assign"}</span>
                           </button>
-                          <button
-                            onClick={() => handleDelete(assignment.id)}
-                            className="px-2 py-1 text-xs font-medium rounded bg-rose-50 text-rose-700 hover:bg-rose-100 dark:bg-rose-900/30 dark:text-rose-400 dark:hover:bg-rose-900/50 transition-colors"
-                            title="Delete"
-                          >
-                            <i className="mgc_delete_line" />
-                          </button>
+                          {(assignment as any).is_custom && assignment.id && (
+                            <button
+                              onClick={() => handleDelete(assignment.id)}
+                              className="px-2 py-1 text-xs font-medium rounded-lg bg-rose-50 text-rose-700 hover:bg-rose-100 dark:bg-rose-900/30 dark:text-rose-400 dark:hover:bg-rose-900/50 transition-colors"
+                              title="Delete"
+                            >
+                              <i className="mgc_delete_line" />
+                            </button>
+                          )}
                         </div>
                       </td>
                     </tr>

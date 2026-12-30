@@ -64,55 +64,56 @@ const DepartmentCreate = () => {
         breadCrumbItems={["Department Management", "Create Department"]}
       />
 
-      <div className="grid  gap-6">
-        {/* RIGHT SIDE - Form */}
-        <div className=" space-y-6">
-          <div className="card p-6">
-            <div className="flex justify-between items-center mb-6">
-              <p className="card-title">Department Information</p>
+      <form onSubmit={handleSubmit} className="space-y-6 pb-10">
+        <div className="bg-white dark:bg-gray-800 rounded-xl border border-gray-200/80 dark:border-gray-700 shadow-sm p-6 space-y-5">
+          <div className="flex items-center gap-2 pb-3 border-b border-gray-100 dark:border-gray-700">
+            <i className="mgc_department_line text-primary text-lg"></i>
+            <h6 className="font-bold text-sm uppercase tracking-wider text-gray-800 dark:text-gray-200">
+              Department Information
+            </h6>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+            <div>
+              <label className="block text-sm font-semibold text-gray-700 dark:text-gray-200 mb-1.5">
+                Department Name <span className="text-red-500">*</span>
+              </label>
+              <input
+                type="text"
+                name="name"
+                value={formData.name}
+                onChange={handleChange}
+                className="form-input w-full"
+                required
+                placeholder="e.g. Finance & Accounting / Human Resources"
+              />
             </div>
-
-            <form onSubmit={handleSubmit}>
-              <div className="grid md:grid-cols-2 gap-4">
-                {/* Role Name */}
-                <div className="md:col-span-1">
-                  <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
-                    Department Name <span className="text-red-500">*</span>
-                  </label>
-                  <input
-                    type="text"
-                    name="name"
-                    value={formData.name}
-                    onChange={handleChange}
-                    className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-primary dark:bg-slate-700 dark:border-slate-600"
-                    required
-                    placeholder="Enter department name"
-                  />
-                </div>
-
-                {/* removed description field */}
-              </div>
-
-              <div className="flex justify-start gap-3 mt-6">
-                <button
-                  type="submit"
-                  disabled={loading}
-                  className="inline-flex items-center rounded-md border border-transparent bg-green-500 px-4 py-2 text-sm font-medium text-white shadow-sm hover:bg-green-600 disabled:opacity-50"
-                >
-                  {loading ? "Creating..." : "Create"}
-                </button>
-                <button
-                  type="button"
-                  onClick={handleCancel}
-                  className="inline-flex items-center rounded-md border border-transparent bg-gray-400 px-4 py-2 text-sm font-medium text-white shadow-sm hover:bg-gray-500"
-                >
-                  Cancel
-                </button>
-              </div>
-            </form>
           </div>
         </div>
-      </div>
+
+        {/* Action Buttons Bar */}
+        <div className="bg-white dark:bg-gray-800 rounded-xl border border-gray-200/80 dark:border-gray-700 shadow-sm p-6">
+          <div className="flex items-center justify-end gap-3">
+            <button
+              type="button"
+              onClick={handleCancel}
+              className="px-6 py-2.5 rounded-xl border border-gray-300 dark:border-gray-600 text-sm font-semibold text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-gray-700 transition shadow-2xs"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={loading}
+              className="px-8 py-2.5 rounded-xl text-sm font-semibold text-white bg-primary hover:bg-primary/90 transition shadow-sm disabled:opacity-60 flex items-center gap-2"
+            >
+              {loading && (
+                <div className="animate-spin rounded-full h-4 w-4 border-2 border-white border-t-transparent"></div>
+              )}
+              <span>Create Department</span>
+            </button>
+          </div>
+        </div>
+      </form>
     </>
   );
 };

@@ -119,9 +119,40 @@ export const useProjectCreateHandlers = () => {
     hydrateProject(selectedProject);
   }, [selectedProject, projectIdParam]);
 
+  useEffect(() => {
+    if (states.length > 0 && details.state && (details.state_id === undefined || details.state_id === null)) {
+      const matched = states.find(
+        (s) => s.name?.toString().trim().toLowerCase() === details.state?.toString().trim().toLowerCase()
+      );
+      if (matched) {
+        const stateIdNum = Number(matched.id);
+        setDetails((prev) => ({ ...prev, state_id: stateIdNum }));
+        commonAPI.getCitiesByState(stateIdNum).then((res) => {
+          const raw = res?.data?.data || [];
+          const filtered = raw.filter(
+            (cityItem: any) => (cityItem.name || "").toString().trim() !== "",
+          );
+          setCities(filtered);
+          if (details.district && (details.city_id === undefined || details.city_id === null)) {
+            const matchedCity = filtered.find(
+              (c: any) => c.name?.toString().trim().toLowerCase() === details.district?.toString().trim().toLowerCase()
+            );
+            if (matchedCity) {
+              setDetails((prev) => ({ ...prev, city_id: Number(matchedCity.id) }));
+            }
+          }
+        }).catch(() => {});
+      }
+    }
+  }, [states, details.state, details.district, details.state_id, details.city_id]);
+
   const hydrateProject = (project: ProjectManagement) => {
     setProjectId(project.id || project.project_id || projectIdParam || null);
     setProjectUuid((project.project_id as string) || null);
+    const resolvedStateId = project.state_id != null ? Number(project.state_id) : undefined;
+    const resolvedCityId = project.city_id != null ? Number(project.city_id) : undefined;
+    const resolvedAddressId = project.address_id != null ? Number(project.address_id) : undefined;
+
     const hydratedDetails: ProjectDetails = {
       id: project.id,
       project_id: project.project_id,
@@ -134,20 +165,21 @@ export const useProjectCreateHandlers = () => {
       location: project.location || "",
       district: project.district || "",
       state: project.state || "",
-      state_id: project.state_id,
-      city_id: project.city_id,
-      address_id: project.address_id,
-      start_date: project.start_date || "",
-      end_date: project.end_date || "",
+      state_id: resolvedStateId,
+      city_id: resolvedCityId,
+      address_id: resolvedAddressId,
+      start_date: project.start_date ? String(project.start_date).slice(0, 10) : "",
+      end_date: project.end_date ? String(project.end_date).slice(0, 10) : "",
       project_status: project.project_status || "draft",
-      budget: project.budget || "",
-      project_manager_id: project.project_manager_id || "",
-      organization_id: project.organization_id,
+      budget: project.budget !== undefined && project.budget !== null ? project.budget : "",
+      project_manager_id: project.project_manager_id ? String(project.project_manager_id) : "",
+      organization_id: project.organization_id ? String(project.organization_id) : undefined,
     };
     setDetails(hydratedDetails);
-    if (project.state_id) {
+
+    if (resolvedStateId) {
       commonAPI
-        .getCitiesByState(project.state_id)
+        .getCitiesByState(resolvedStateId)
         .then((res) => {
           const raw = res?.data?.data || [];
           const filtered = raw.filter(

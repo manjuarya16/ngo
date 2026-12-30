@@ -9,7 +9,7 @@ import { useAuthorization } from "@/hooks/useAuthorization";
 import { useNavigate } from "react-router-dom";
 import {
   handleErrorResponse,
-  showConfirmDialog,
+  handleSuccessResponse,
   showInfoAlert,
 } from "@/utils/swalAlert";
 import { createUserSchema } from "../../../../schemas/userSchema.ts";
@@ -17,7 +17,7 @@ import { ZodError } from "zod";
 import ImageUploader from "@/components/ImageUploader";
 import { UserFormDataAdd } from "@/interface/userInterface";
 
-const UserCreate = () => {
+const UserCreate: React.FC<{ isSuperAdminMode?: boolean }> = ({ isSuperAdminMode = false }) => {
   const navigate = useNavigate();
   const { user: currentUser } = useAuthorization();
   const { loading: userLoading, addUser } = useUserStore();
@@ -54,9 +54,9 @@ const UserCreate = () => {
   const [profilePreview, setProfilePreview] = useState<string>("");
 
   useEffect(() => {
-    fetchRoles();
-    getBranches();
-    fetchDepartments();
+    fetchRoles(true, isSuperAdminMode);
+    getBranches(true);
+    fetchDepartments(true);
     (async () => {
       try {
         const res = await commonAPI.getStates();
@@ -251,7 +251,7 @@ const UserCreate = () => {
         role_id: formData.role_id,
         branch_id: formData.branch_id,
         department_id: formData.department_id,
-        organization_id: formData.organization_id,
+        organization_id: isSuperAdminMode ? null : formData.organization_id,
         street: formData.street,
         city_id: validated.city_id || formData.city_id,
         city: validated.city || formData.city,
@@ -298,22 +298,8 @@ const UserCreate = () => {
           console.error("Profile upload failed:", uploadErr);
         }
       }
-      const assignmentPrompt = await showConfirmDialog(
-        "Set up salary assignment?",
-        "This user needs a salary assignment before payroll can use their individual salary, allowances, and overtime rate.",
-      );
-      if (assignmentPrompt.isConfirmed) {
-        const createdUserId = Number(
-          typeof created === "object" && created !== null
-            ? (created as any).id || (created as any).create_user
-            : created,
-        );
-        navigate(
-          `/apps/salary-management?tab=assignments${createdUserId ? `&userId=${createdUserId}` : ""}`,
-        );
-      } else {
-        navigate("/management/users");
-      }
+      handleSuccessResponse("User", "created", null);
+      navigate(isSuperAdminMode ? "/admin/users" : "/management/users");
     } catch (error) {
       setShowErrors(true);
       if (error instanceof ZodError) {
@@ -345,7 +331,7 @@ const UserCreate = () => {
     }
   };
 
-  const handleCancel = () => navigate("/management/users");
+  const handleCancel = () => navigate(isSuperAdminMode ? "/admin/users" : "/management/users");
 
   const renderFieldErrors = (key: string) => {
     if (!showErrors) return null;
@@ -371,10 +357,18 @@ const UserCreate = () => {
   };
 
   const inputCls = (field: string) =>
-    `w-full px-3 py-2 border rounded-md focus:outline-none focus:ring-2 dark:bg-slate-700 dark:border-slate-600 ${showErrors && errors[field] ? "border-red-500 focus:ring-red-500" : "border-gray-300 focus:ring-primary"}`;
+    `form-input w-full ${
+      showErrors && errors[field]
+        ? "border-red-500 focus:border-red-500 focus:ring-red-500"
+        : ""
+    }`;
 
   const selectCls = (field: string) =>
-    `w-full px-3 py-2 border rounded-md focus:outline-none focus:ring-2 dark:bg-slate-700 dark:border-slate-600 ${showErrors && errors[field] ? "border-red-500 focus:ring-red-500" : "border-gray-300 focus:ring-primary"}`;
+    `form-select w-full ${
+      showErrors && errors[field]
+        ? "border-red-500 focus:border-red-500 focus:ring-red-500"
+        : ""
+    }`;
 
   return (
     <>
@@ -384,343 +378,394 @@ const UserCreate = () => {
         breadCrumbItems={["User Management", "Create User"]}
       />
 
-      <div className="grid lg:grid-cols-4 gap-6">
-        {/* LEFT - Profile Image */}
-        <div className="col-span-1 flex flex-col gap-6">
-          <div className="card p-6">
-            <div className="rounded p-4">
-              <ImageUploader
-                accept="image/*"
-                maxSize={5}
-                centered={true}
-                previewSize={96}
-                label="Upload Profile"
-                required={false}
-                onImageUpload={(file: File, preview: string) => {
-                  setProfileFile(file);
-                  if (preview) setProfilePreview(preview);
-                }}
-                preview={profilePreview}
-                onUpload={async () => {
-                  showInfoAlert(
-                    "Info",
-                    "Please save the user first to upload the profile image.",
-                  );
-                }}
-              />
-              {renderFieldErrors("profile_img")}
-            </div>
+      <form onSubmit={handleSubmit} noValidate className="space-y-6 pb-10">
+        {/* ─── 1. User Profile & Authentication ─────────────────────────────── */}
+        <div className="bg-white dark:bg-gray-800 rounded-xl border border-gray-200/80 dark:border-gray-700 shadow-sm p-6 space-y-5">
+          <div className="flex items-center gap-2 pb-3 border-b border-gray-100 dark:border-gray-700">
+            <i className="mgc_user_star_line text-primary text-lg"></i>
+            <h6 className="font-bold text-sm uppercase tracking-wider text-gray-800 dark:text-gray-200">
+              Personal Information & Credentials
+            </h6>
           </div>
-        </div>
 
-        {/* RIGHT - Form */}
-        <div className="lg:col-span-3 space-y-6">
-          <div className="card p-6">
-            <div className="flex justify-between items-center mb-6">
-              <p className="card-title">User Information</p>
+          {/* Profile Photo Row */}
+          <div className="flex items-center gap-4 p-4 rounded-xl bg-gray-50/80 dark:bg-gray-750/70 border border-gray-200/60 dark:border-gray-700">
+            <div className="w-16 h-16 rounded-xl bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 p-1 flex items-center justify-center shrink-0 overflow-hidden shadow-2xs">
+              {profilePreview ? (
+                <img
+                  src={profilePreview}
+                  alt="Profile"
+                  className="w-full h-full object-cover rounded-lg"
+                />
+              ) : (
+                <i className="mgc_user_3_line text-3xl text-gray-400"></i>
+              )}
             </div>
-
-            <form onSubmit={handleSubmit} noValidate>
-              <div className="grid md:grid-cols-2 gap-4">
-                {/* User ID */}
-                <div className="md:col-span-1">
-                  <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
-                    User ID{" "}
-                  </label>
+            <div className="flex-1 min-w-0">
+              <p className="text-sm font-bold text-gray-800 dark:text-gray-200">Profile Photo</p>
+              <p className="text-xs text-gray-500 dark:text-gray-400">JPG, PNG or WEBP (Max 5MB)</p>
+              <div className="mt-2 flex items-center gap-2">
+                <label className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-primary bg-primary/10 hover:bg-primary/20 rounded-lg cursor-pointer transition">
+                  <i className="mgc_upload_2_line text-sm"></i>
+                  <span>{profilePreview ? "Change Photo" : "Upload Photo"}</span>
                   <input
-                    type="text"
-                    name="user_id"
-                    value={
-                      formData.user_id ? `USR-${String(formData.user_id)}` : ""
-                    }
-                    disabled
-                    className="w-full px-3 py-2 border rounded-md dark:bg-slate-700 dark:border-slate-600 border-gray-300 bg-gray-50"
-                    placeholder="Auto generated"
-                  />
-                </div>
-
-                {/* User Name */}
-                <div className="md:col-span-1">
-                  <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
-                    User Name <span className="text-red-500">*</span>
-                  </label>
-                  <input
-                    type="text"
-                    name="name"
-                    value={formData.name}
-                    onChange={handleChange}
-                    className={inputCls("name")}
-                    placeholder="Enter user name"
-                  />
-                  {renderFieldErrors("name")}
-                </div>
-
-                {/* Email */}
-                <div className="md:col-span-1">
-                  <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
-                    Email <span className="text-red-500">*</span>
-                  </label>
-                  <input
-                    type="email"
-                    name="email"
-                    value={formData.email}
-                    onChange={handleChange}
-                    className={inputCls("email")}
-                    placeholder="Enter email"
-                  />
-                  {renderFieldErrors("email")}
-                </div>
-
-                {/* Phone */}
-                <div className="md:col-span-1">
-                  <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
-                    Phone <span className="text-red-500">*</span>
-                  </label>
-                  <input
-                    type="tel"
-                    name="phone"
-                    value={formData.phone || ""}
-                    onChange={handleChange}
-                    className={inputCls("phone")}
-                    placeholder="Enter phone number"
-                  />
-                  {renderFieldErrors("phone")}
-                </div>
-
-                {/* Password */}
-                <div className="md:col-span-1">
-                  <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
-                    Password <span className="text-red-500">*</span>
-                  </label>
-                  <input
-                    type="password"
-                    name="password"
-                    value={formData.password || ""}
-                    onChange={handleChange}
-                    className={inputCls("password")}
-                    placeholder="Enter password"
-                  />
-                  {renderFieldErrors("password")}
-                </div>
-
-                {/* Role */}
-                <div className="md:col-span-1">
-                  <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
-                    Role <span className="text-red-500">*</span>
-                  </label>
-                  <select
-                    name="role_id"
-                    value={
-                      formData.role_id != null ? String(formData.role_id) : ""
-                    }
-                    onChange={handleChange}
-                    className={selectCls("role_id")}
-                  >
-                    <option value="">Select a role</option>
-                    {roles.map((role) => (
-                      <option key={role.id} value={String(role.id)}>
-                        {role.name}
-                      </option>
-                    ))}
-                  </select>
-                  {renderFieldErrors("role_id")}
-                </div>
-
-                {/* Branch */}
-                <div className="md:col-span-1">
-                  <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
-                    Branch <span className="text-red-500">*</span>
-                  </label>
-                  <select
-                    name="branch_id"
-                    value={
-                      formData.branch_id != null
-                        ? String(formData.branch_id)
-                        : ""
-                    }
-                    onChange={handleChange}
-                    className={selectCls("branch_id")}
-                  >
-                    <option value="">Select a branch</option>
-                    {branches.map((branch) => (
-                      <option key={branch.id} value={String(branch.id)}>
-                        {branch.name}
-                      </option>
-                    ))}
-                  </select>
-                  {renderFieldErrors("branch_id")}
-                </div>
-
-                {/* Department */}
-                <div className="md:col-span-1">
-                  <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
-                    Department <span className="text-red-500">*</span>
-                  </label>
-                  <select
-                    name="department_id"
-                    value={
-                      formData.department_id != null
-                        ? String(formData.department_id)
-                        : ""
-                    }
-                    onChange={handleChange}
-                    className={selectCls("department_id")}
-                  >
-                    <option value="">Select a department</option>
-                    {departments.map((dept) => (
-                      <option key={dept.id} value={String(dept.id)}>
-                        {dept.name}
-                      </option>
-                    ))}
-                  </select>
-                  {renderFieldErrors("department_id")}
-                </div>
-
-                {/* Country */}
-                <div className="md:col-span-1">
-                  <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
-                    Country
-                  </label>
-                  <select
-                    name="country"
-                    value={formData.country || ""}
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
                     onChange={(e) => {
-                      const val = e.target.value;
-                      const next = {
-                        ...formData,
-                        country: val,
-                        ...(val !== "India" ? { state_id: undefined, state: "", city_id: undefined, city: "" } : {}),
-                      };
-                      setFormData(next);
-                      if (val !== "India") setCities([]);
-                      validateForm(next);
+                      const file = e.target.files?.[0];
+                      if (file) {
+                        setProfileFile(file);
+                        const reader = new FileReader();
+                        reader.onload = () => setProfilePreview(reader.result as string);
+                        reader.readAsDataURL(file);
+                      }
                     }}
-                    className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-primary dark:bg-slate-700 dark:border-slate-600"
-                  >
-                    <option value="">Select country</option>
-                    <option value="India">India</option>
-                    <option value="Other">Other</option>
-                  </select>
-                  {renderFieldErrors("country")}
-                </div>
-
-                {/* Street */}
-                <div className="md:col-span-2">
-                  <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
-                    Address
-                  </label>
-                  <input
-                    type="text"
-                    name="street"
-                    value={formData.street || ""}
-                    onChange={handleChange}
-                    className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-primary dark:bg-slate-700 dark:border-slate-600"
-                    placeholder="Street address"
                   />
-                  {renderFieldErrors("street")}
-                </div>
-
-                {/* State */}
-                <div className="md:col-span-1">
-                  <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
-                    State
-                  </label>
-                  <select
-                    name="state_id"
-                    value={formData.state_id != null ? String(formData.state_id) : ""}
-                    onChange={handleChange}
-                    disabled={formData.country !== "India"}
-                    className={`w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-primary dark:bg-slate-700 dark:border-slate-600 ${formData.country !== "India" ? "opacity-50 cursor-not-allowed" : ""}`}
+                </label>
+                {profilePreview && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setProfileFile(null);
+                      setProfilePreview("");
+                    }}
+                    className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-red-600 bg-red-50 hover:bg-red-100 dark:bg-red-950/30 dark:hover:bg-red-950/50 rounded-lg transition"
                   >
-                    <option value="">Select a state</option>
-                    {states.map((s) => (
-                      <option key={s.id} value={String(s.id)}>{s.name}</option>
-                    ))}
-                  </select>
-                  {renderFieldErrors("state_id")}
-                </div>
-
-                {/* City */}
-                <div className="md:col-span-1">
-                  <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
-                    City
-                  </label>
-                  <select
-                    name="city_id"
-                    value={formData.city_id != null ? String(formData.city_id) : ""}
-                    onChange={handleChange}
-                    disabled={formData.country !== "India"}
-                    className={`w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-primary dark:bg-slate-700 dark:border-slate-600 ${formData.country !== "India" ? "opacity-50 cursor-not-allowed" : ""}`}
-                  >
-                    <option value="">Select a city</option>
-                    {cities.length === 0 && (
-                      <option value="" disabled>No cities available</option>
-                    )}
-                    {cities.map((c) => (
-                      <option key={c.id} value={String(c.id)}>{c.name || c.city || c.id}</option>
-                    ))}
-                  </select>
-                  {renderFieldErrors("city_id")}
-                </div>
-
-                {/* Postal Code */}
-                <div className="md:col-span-1">
-                  <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
-                    Postal Code
-                  </label>
-                  <input
-                    type="text"
-                    name="postal_code"
-                    value={formData.postal_code || ""}
-                    onChange={handleChange}
-                    className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-primary dark:bg-slate-700 dark:border-slate-600"
-                    placeholder="Postal code"
-                  />
-                  {renderFieldErrors("postal_code")}
-                </div>
-
-                {/* Address Type */}
-                <div className="md:col-span-1">
-                  <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
-                    Address Type
-                  </label>
-                  <select
-                    name="address_type"
-                    value={formData.address_type || "home"}
-                    onChange={handleChange}
-                    className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-primary dark:bg-slate-700 dark:border-slate-600"
-                  >
-                    <option value="home">Home</option>
-                    <option value="work">Work</option>
-                    <option value="other">Other</option>
-                  </select>
-                  {renderFieldErrors("address_type")}
-                </div>
+                    <i className="mgc_delete_2_line text-sm"></i>
+                    <span>Remove</span>
+                  </button>
+                )}
               </div>
+            </div>
+          </div>
 
-              {/* Buttons */}
-              <div className="flex justify-start gap-3 mt-6">
-                <button
-                  type="submit"
-                  disabled={userLoading}
-                  className="inline-flex justify-center  w-28
-  items-center rounded-md border border-transparent bg-green-500 px-4 py-2 text-sm font-medium text-white shadow-sm hover:bg-green-600 disabled:opacity-50"
-                >
-                  {userLoading ? "Creating..." : "Create"}
-                </button>
-                <button
-                  type="button"
-                  onClick={handleCancel}
-                  className="inline-flex justify-center  w-28
-  justify-center items-center rounded-md border border-transparent bg-gray-400 px-4 py-2 text-sm font-medium text-white shadow-sm hover:bg-gray-500"
-                >
-                  Cancel
-                </button>
-              </div>
-            </form>
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+            {/* User ID */}
+            <div>
+              <label className="block text-sm font-semibold text-gray-700 dark:text-gray-200 mb-1.5">
+                User ID
+              </label>
+              <input
+                type="text"
+                name="user_id"
+                value={formData.user_id ? `USR-${String(formData.user_id)}` : ""}
+                disabled
+                className="form-input w-full bg-gray-50 dark:bg-gray-900/50 font-mono text-primary font-bold cursor-not-allowed opacity-90"
+                placeholder="Auto generated"
+              />
+            </div>
+
+            {/* User Name */}
+            <div>
+              <label className="block text-sm font-semibold text-gray-700 dark:text-gray-200 mb-1.5">
+                Full Name <span className="text-red-500">*</span>
+              </label>
+              <input
+                type="text"
+                name="name"
+                value={formData.name}
+                onChange={handleChange}
+                className={inputCls("name")}
+                placeholder="e.g. John Doe"
+              />
+              {renderFieldErrors("name")}
+            </div>
+
+            {/* Email */}
+            <div>
+              <label className="block text-sm font-semibold text-gray-700 dark:text-gray-200 mb-1.5">
+                Email Address <span className="text-red-500">*</span>
+              </label>
+              <input
+                type="email"
+                name="email"
+                value={formData.email}
+                onChange={handleChange}
+                className={inputCls("email")}
+                placeholder="john.doe@example.com"
+              />
+              {renderFieldErrors("email")}
+            </div>
+
+            {/* Phone */}
+            <div>
+              <label className="block text-sm font-semibold text-gray-700 dark:text-gray-200 mb-1.5">
+                Phone Number <span className="text-red-500">*</span>
+              </label>
+              <input
+                type="tel"
+                name="phone"
+                value={formData.phone || ""}
+                onChange={handleChange}
+                className={inputCls("phone")}
+                placeholder="e.g. +91 98765 43210"
+              />
+              {renderFieldErrors("phone")}
+            </div>
+
+            {/* Password */}
+            <div>
+              <label className="block text-sm font-semibold text-gray-700 dark:text-gray-200 mb-1.5">
+                Password <span className="text-red-500">*</span>
+              </label>
+              <input
+                type="password"
+                name="password"
+                value={formData.password || ""}
+                onChange={handleChange}
+                className={inputCls("password")}
+                maxLength={50}
+                placeholder="Create password (6-50 chars)"
+              />
+              {renderFieldErrors("password")}
+            </div>
           </div>
         </div>
-      </div>
+
+        {/* ─── 2. Role & Organizational Hierarchy ───────────────────────────── */}
+        <div className="bg-white dark:bg-gray-800 rounded-xl border border-gray-200/80 dark:border-gray-700 shadow-sm p-6 space-y-5">
+          <div className="flex items-center gap-2 pb-3 border-b border-gray-100 dark:border-gray-700">
+            <i className="mgc_safe_shield_line text-primary text-lg"></i>
+            <h6 className="font-bold text-sm uppercase tracking-wider text-gray-800 dark:text-gray-200">
+              Role & Organization Assignment
+            </h6>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+            {/* Role */}
+            <div>
+              <label className="block text-sm font-semibold text-gray-700 dark:text-gray-200 mb-1.5">
+                Assigned Role <span className="text-red-500">*</span>
+              </label>
+              <select
+                name="role_id"
+                value={formData.role_id != null ? String(formData.role_id) : ""}
+                onChange={handleChange}
+                className={selectCls("role_id")}
+              >
+                <option value="">Select a role</option>
+                {roles
+                  .filter((role) => role.name.trim().toLowerCase() !== "volunteer")
+                  .map((role) => (
+                    <option key={role.id} value={String(role.id)}>
+                      {role.name}
+                    </option>
+                  ))}
+              </select>
+              {renderFieldErrors("role_id")}
+            </div>
+
+            {/* Branch */}
+            {!isSuperAdminMode && (
+              <div>
+                <label className="block text-sm font-semibold text-gray-700 dark:text-gray-200 mb-1.5">
+                  Assigned Branch <span className="text-red-500">*</span>
+                </label>
+                <select
+                  name="branch_id"
+                  value={formData.branch_id != null ? String(formData.branch_id) : ""}
+                  onChange={handleChange}
+                  className={selectCls("branch_id")}
+                >
+                  <option value="">Select a branch</option>
+                  {branches.map((branch) => (
+                    <option key={branch.id} value={String(branch.id)}>
+                      {branch.name}
+                    </option>
+                  ))}
+                </select>
+                {renderFieldErrors("branch_id")}
+              </div>
+            )}
+
+            {/* Department */}
+            {!isSuperAdminMode && (
+              <div>
+                <label className="block text-sm font-semibold text-gray-700 dark:text-gray-200 mb-1.5">
+                  Department <span className="text-red-500">*</span>
+                </label>
+                <select
+                  name="department_id"
+                  value={formData.department_id != null ? String(formData.department_id) : ""}
+                  onChange={handleChange}
+                  className={selectCls("department_id")}
+                >
+                  <option value="">Select a department</option>
+                  {departments.map((dept) => (
+                    <option key={dept.id} value={String(dept.id)}>
+                      {dept.name}
+                    </option>
+                  ))}
+                </select>
+                {renderFieldErrors("department_id")}
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* ─── 3. Address & Location Details ─────────────────────────────────── */}
+        <div className="bg-white dark:bg-gray-800 rounded-xl border border-gray-200/80 dark:border-gray-700 shadow-sm p-6 space-y-5">
+          <div className="flex items-center gap-2 pb-3 border-b border-gray-100 dark:border-gray-700">
+            <i className="mgc_map_pin_line text-primary text-lg"></i>
+            <h6 className="font-bold text-sm uppercase tracking-wider text-gray-800 dark:text-gray-200">
+              Address & Location Details
+            </h6>
+          </div>
+
+          <div className="space-y-5">
+            {/* Street Address */}
+            <div>
+              <label className="block text-sm font-semibold text-gray-700 dark:text-gray-200 mb-1.5">
+                Street Address
+              </label>
+              <input
+                type="text"
+                name="street"
+                value={formData.street || ""}
+                onChange={handleChange}
+                className="form-input w-full"
+                placeholder="House / Flat No., Building Name, Street"
+              />
+              {renderFieldErrors("street")}
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-5">
+              {/* Country */}
+              <div>
+                <label className="block text-sm font-semibold text-gray-700 dark:text-gray-200 mb-1.5">
+                  Country
+                </label>
+                <select
+                  name="country"
+                  value={formData.country || ""}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    const next = {
+                      ...formData,
+                      country: val,
+                      ...(val !== "India" ? { state_id: undefined, state: "", city_id: undefined, city: "" } : {}),
+                    };
+                    setFormData(next);
+                    if (val !== "India") setCities([]);
+                    validateForm(next);
+                  }}
+                  className="form-select w-full"
+                >
+                  <option value="">Select country</option>
+                  <option value="India">India</option>
+                  <option value="Other">Other</option>
+                </select>
+                {renderFieldErrors("country")}
+              </div>
+
+              {/* State */}
+              <div>
+                <label className="block text-sm font-semibold text-gray-700 dark:text-gray-200 mb-1.5">
+                  State
+                </label>
+                <select
+                  name="state_id"
+                  value={formData.state_id != null ? String(formData.state_id) : ""}
+                  onChange={handleChange}
+                  disabled={formData.country !== "India"}
+                  className={`form-select w-full ${formData.country !== "India" ? "opacity-50 cursor-not-allowed" : ""}`}
+                >
+                  <option value="">Select a state</option>
+                  {states.map((s) => (
+                    <option key={s.id} value={String(s.id)}>
+                      {s.name}
+                    </option>
+                  ))}
+                </select>
+                {renderFieldErrors("state_id")}
+              </div>
+
+              {/* City */}
+              <div>
+                <label className="block text-sm font-semibold text-gray-700 dark:text-gray-200 mb-1.5">
+                  City
+                </label>
+                <select
+                  name="city_id"
+                  value={formData.city_id != null ? String(formData.city_id) : ""}
+                  onChange={handleChange}
+                  disabled={formData.country !== "India"}
+                  className={`form-select w-full ${formData.country !== "India" ? "opacity-50 cursor-not-allowed" : ""}`}
+                >
+                  <option value="">Select a city</option>
+                  {cities.length === 0 && (
+                    <option value="" disabled>No cities available</option>
+                  )}
+                  {cities.map((c) => (
+                    <option key={c.id} value={String(c.id)}>
+                      {c.name || c.city || c.id}
+                    </option>
+                  ))}
+                </select>
+                {renderFieldErrors("city_id")}
+              </div>
+
+              {/* Postal Code */}
+              <div>
+                <label className="block text-sm font-semibold text-gray-700 dark:text-gray-200 mb-1.5">
+                  Postal Code
+                </label>
+                <input
+                  type="text"
+                  name="postal_code"
+                  value={formData.postal_code || ""}
+                  onChange={handleChange}
+                  className="form-input w-full"
+                  placeholder="PIN / ZIP code"
+                />
+                {renderFieldErrors("postal_code")}
+              </div>
+
+              {/* Address Type */}
+              <div>
+                <label className="block text-sm font-semibold text-gray-700 dark:text-gray-200 mb-1.5">
+                  Address Type
+                </label>
+                <select
+                  name="address_type"
+                  value={formData.address_type || "home"}
+                  onChange={handleChange}
+                  className="form-select w-full"
+                >
+                  <option value="home">Home</option>
+                  <option value="work">Work</option>
+                  <option value="other">Other</option>
+                </select>
+                {renderFieldErrors("address_type")}
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* ─── Action Buttons Bar ──────────────────────────────────────────── */}
+        <div className="bg-white dark:bg-gray-800 rounded-xl border border-gray-200/80 dark:border-gray-700 shadow-sm p-6">
+          <div className="flex items-center justify-end gap-3">
+            <button
+              type="button"
+              onClick={handleCancel}
+              className="px-6 py-2.5 rounded-xl border border-gray-300 dark:border-gray-600 text-sm font-semibold text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-gray-700 transition shadow-2xs"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={userLoading}
+              className="px-8 py-2.5 rounded-xl text-sm font-semibold text-white bg-primary hover:bg-primary/90 transition shadow-sm disabled:opacity-60 flex items-center gap-2"
+            >
+              {userLoading && (
+                <div className="animate-spin rounded-full h-4 w-4 border-2 border-white border-t-transparent"></div>
+              )}
+              <span>Create User</span>
+            </button>
+          </div>
+        </div>
+      </form>
     </>
   );
 };

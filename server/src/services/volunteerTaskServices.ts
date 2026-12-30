@@ -4,6 +4,7 @@ import type { PoolClient } from "pg";
 
 import pool from "@src/db/db";
 import HttpStatusCodes from "@src/common/constants/HttpStatusCodes";
+import { getActiveOrganizationId } from "@src/common/util/tenantHelper";
 import type { IVolunteerTaskManagement } from "@src/interfaces/volunteerTaskInterface";
 
 const logger = pino();
@@ -34,14 +35,12 @@ const getAllVolunteerTasks = async (
 
   try {
     connection = await pool.connect();
+    const orgId = getActiveOrganizationId(req);
 
-    const result = await connection.query(`
-      SELECT vtm.*, u.name AS user_name
-      FROM public.volunteer_task_management vtm
-      LEFT JOIN public.users u ON u.id = vtm.assigned_to_user_id
-      WHERE vtm.is_deleted = false
-      ORDER BY vtm.id DESC
-    `);
+    const result = await connection.query(
+      "SELECT * FROM public.fn_get_volunteer_tasks($1)",
+      [orgId],
+    );
 
     res.status(HttpStatusCodes.OK).json({
       success: true,
@@ -69,10 +68,7 @@ const getVolunteerTaskById = async (
     connection = await pool.connect();
 
     const result = await connection.query(
-      `SELECT vtm.*, u.name AS user_name
-       FROM public.volunteer_task_management vtm
-       LEFT JOIN public.users u ON u.id = vtm.assigned_to_user_id
-       WHERE vtm.id = $1::bigint LIMIT 1`,
+      "SELECT * FROM public.fn_get_volunteer_task_by_id($1)",
       [req.params.id],
     );
 
@@ -100,6 +96,7 @@ const createVolunteerTask = async (
 
   try {
     connection = await pool.connect();
+    const orgId = getActiveOrganizationId(req);
 
     const {
       user_id,
@@ -144,10 +141,18 @@ const createVolunteerTask = async (
       ],
     );
 
+    const createdRecord = result.rows[0];
+    if (createdRecord?.id && orgId !== null) {
+      await connection.query(
+        "SELECT public.fn_assign_organization('volunteer_task_management', $1::bigint, $2::bigint)",
+        [createdRecord.id, orgId],
+      );
+    }
+
     res.status(HttpStatusCodes.CREATED).json({
       success: true,
       message: "Volunteer Task created successfully",
-      data: result.rows[0],
+      data: createdRecord,
     });
   } catch (error: any) {
     logger.error(error);
@@ -179,26 +184,11 @@ const updateVolunteerTask = async (
       status,
       task_start_date,
       due_date,
-      completion_date,
-      remarks,
       updated_by,
     }: IVolunteerTaskManagement = req.body;
 
     const result = await connection.query(
-      `UPDATE public.volunteer_task_management
-       SET
-         task_title            = $2,
-         task_description      = $3,
-         priority              = $4,
-         status                = $5,
-         task_start_date       = $6::date,
-         due_date              = $7::date,
-         completion_date       = CASE WHEN $5::varchar = 'completed' THEN COALESCE($8::date, CURRENT_DATE) ELSE NULL END,
-         remarks               = $9,
-         updated_by            = $10,
-         updated_at            = NOW()
-       WHERE id = $1::bigint
-       RETURNING *`,
+      "SELECT * FROM public.fn_update_volunteer_task($1, $2, $3, $4, $5, $6::DATE, $7::DATE, $8, $9)",
       [
         id,
         task_title,
@@ -207,9 +197,8 @@ const updateVolunteerTask = async (
         status,
         task_start_date || null,
         due_date || null,
-        completion_date || null,
-        remarks,
-        updated_by,
+        user_id || null,
+        updated_by || null,
       ],
     );
 

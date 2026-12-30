@@ -254,14 +254,27 @@ export const salarySettingsSchema = z.object({
 
 export const salaryCalculateSchema = z.object({
   month: z.string().regex(/^\d{4}-\d{2}$/, "Month must be in YYYY-MM format"),
-});
+}).refine(
+  (d) => {
+    const currentMonth = new Date().toISOString().slice(0, 7);
+    return d.month <= currentMonth;
+  },
+  { message: "Cannot calculate salary for future months", path: ["month"] }
+);
 
 export const salaryProcessSchema = z.object({
   month: z.string().regex(/^\d{4}-\d{2}$/, "Month must be in YYYY-MM format"),
-  user_ids: z.array(z.number().int().positive()),
+  user_ids: z.array(z.number().int().positive()).min(1, "At least one member must be selected"),
   payment_mode: z.string().min(1, "Payment mode is required"),
   payment_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Payment date must be in YYYY-MM-DD format").optional(),
-});
+}).refine(
+  (d) => {
+    if (!d.payment_date) return true;
+    const todayStr = new Date().toISOString().slice(0, 10);
+    return d.payment_date <= todayStr;
+  },
+  { message: "Payment date cannot be in the future", path: ["payment_date"] }
+);
 
 export const salaryAssignmentSchema = z.object({
   id: z.coerce.number().int().positive().nullable().optional(),
@@ -284,10 +297,38 @@ export const salaryAssignmentSchema = z.object({
   cheque_number: z.string().nullable().optional(),
   bank_name: z.string().nullable().optional(),
   bank_account_name: z.string().nullable().optional(),
-  bank_account_number: z.string().nullable().optional(),
-  ifsc_code: z.string().nullable().optional(),
-  pan_number: z.string().nullable().optional(),
-  upi_id: z.string().nullable().optional(),
+  bank_account_number: z
+    .string()
+    .trim()
+    .regex(/^$|^\d{9,18}$/, "Bank account number must be 9 to 18 digits")
+    .nullable()
+    .optional(),
+  ifsc_code: z
+    .string()
+    .trim()
+    .transform((val) => val.toUpperCase())
+    .refine((val) => !val || /^[A-Z]{4}0[A-Z0-9]{6}$/.test(val), {
+      message: "IFSC code must be in standard 11-character format (e.g. SBIN0001234)",
+    })
+    .nullable()
+    .optional(),
+  pan_number: z
+    .string()
+    .trim()
+    .transform((val) => val.toUpperCase())
+    .refine((val) => !val || /^[A-Z]{5}[0-9]{4}[A-Z]{1}$/.test(val), {
+      message: "PAN must be a valid 10-character alphanumeric code (e.g. ABCDE1234F)",
+    })
+    .nullable()
+    .optional(),
+  upi_id: z
+    .string()
+    .trim()
+    .refine((val) => !val || /^[\w.\-_]{2,256}@[a-zA-Z]{2,64}$/.test(val), {
+      message: "UPI ID must be in valid format (e.g. username@bank)",
+    })
+    .nullable()
+    .optional(),
   auto_generate_slip: z.boolean().nullable().optional(),
   email_slip: z.boolean().nullable().optional(),
   remarks: z.string().nullable().optional(),

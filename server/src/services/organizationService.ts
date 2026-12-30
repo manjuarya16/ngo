@@ -6,6 +6,7 @@ import pool from "@src/db/db";
 import { updateOrganizationSchema } from "@src/schemas/organizationschema";
 
 import HttpStatusCodes from "@src/common/constants/HttpStatusCodes";
+import { getActiveOrganizationId } from "@src/common/util/tenantHelper";
 
 const logger = pino();
 
@@ -108,10 +109,19 @@ const executeOrganizationUpdate = async (
 const getOrganizations = async (req: Request, res: Response): Promise<void> => {
   try {
     const conn = pool;
-    // Prefer DB wrapper `fn_get_organization()` when available; do not fall back to table selects.
-    const result = await conn.query(
-      `SELECT * FROM public.fn_get_organization()`,
-    );
+    const orgId = getActiveOrganizationId(req);
+    let result;
+    if (orgId) {
+      result = await conn.query(
+        `SELECT * FROM public.organizations WHERE id = $1`,
+        [orgId]
+      );
+    } else {
+      // Prefer DB wrapper `fn_get_organization()` when available; do not fall back to table selects.
+      result = await conn.query(
+        `SELECT * FROM public.fn_get_organization()`,
+      );
+    }
     const rows = result.rows || [];
 
     const enriched = await Promise.all(
@@ -490,18 +500,8 @@ const updateOrganization = async (req: Request, res: Response) => {
                 null,
             )
           : null,
-      city:
-        req.body.city_id !== undefined && req.body.city_id !== null
-          ? toNumOrNull(req.body.city_id)
-          : req.body.city !== undefined && req.body.city !== null
-            ? toNumOrNull(req.body.city)
-            : null,
-      state:
-        req.body.state_id !== undefined && req.body.state_id !== null
-          ? toNumOrNull(req.body.state_id)
-          : req.body.state !== undefined && req.body.state !== null
-            ? toNumOrNull(req.body.state)
-            : null,
+      city: req.body.city !== undefined ? toNumOrNull(req.body.city) : null,
+      state: req.body.state !== undefined ? toNumOrNull(req.body.state) : null,
       postal_code:
         req.body.postal_code !== undefined || req.body.pincode !== undefined
           ? preserveExplicitValue(
@@ -560,37 +560,7 @@ const updateOrganization = async (req: Request, res: Response) => {
         });
       }
 
-      // Enrich updated organization with address details from address_master
-      const addressId = updated.address_id ?? null;
-      let enriched = { ...updated };
-      if (addressId) {
-        try {
-          const addrRes = await conn.query(
-            "SELECT * FROM public.fn_get_address_master_by_id($1)",
-            [addressId],
-          );
-          const addr = addrRes.rows[0] || null;
-          if (addr) {
-            enriched = {
-              ...enriched,
-              street: addr.address || addr.address_line || null,
-              postal_code: addr.pincode || null,
-              country: addr.country || null,
-              address_type: addr.address_type || null,
-              state_id: addr.state_id != null ? Number(addr.state_id) : null,
-              city_id: addr.city_id != null ? Number(addr.city_id) : null,
-              address_master: addr,
-            };
-          }
-        } catch (addrErr) {
-          logger.warn(
-            { addrErr, addressId },
-            "Error fetching address_master after update",
-          );
-        }
-      }
-
-      res.json({ success: true, data: enriched });
+      res.json({ success: true, data: updated });
       return;
     } catch (err: any) {
       logger.error(
@@ -613,8 +583,72 @@ const updateOrganization = async (req: Request, res: Response) => {
   }
 };
 
+const getSubdomainFromHost = (host: string): string | null => {
+  if (!host) return null;
+  const cleanHost = host.split(":")[0] || "";
+  const parts = cleanHost.split(".");
+  if (parts.length <= 1 || (parts.length === 2 && parts[1] === "localhost")) {
+    if (parts.length === 2 && parts[1] === "localhost") {
+      return parts[0] || null;
+    }
+    return null;
+  }
+  return parts[0] || null;
+};
+
+const getPublicBranding = async (req: Request, res: Response): Promise<void> => {
+  try {
+    const slug = (req.query.slug as string) || getSubdomainFromHost(req.headers.host || "");
+
+    if (!slug) {
+      res.status(HttpStatusCodes.OK).json({
+        success: true,
+        data: { name: "NGO Management System", logo: null }
+      });
+      return;
+    }
+
+    const result = await pool.query(
+      "SELECT * FROM public.fn_get_public_organization_branding($1)",
+      [slug]
+    );
+
+    if (result.rows.length === 0) {
+      res.status(HttpStatusCodes.OK).json({
+        success: true,
+        data: { name: "NGO Management System", logo: null }
+      });
+      return;
+    }
+
+    const org = result.rows[0];
+    if (org.status === false) {
+      res.status(HttpStatusCodes.FORBIDDEN).json({
+        success: false,
+        message: "Organization is suspended"
+      });
+      return;
+    }
+
+    res.status(HttpStatusCodes.OK).json({
+      success: true,
+      data: {
+        name: org.name,
+        logo: org.logo
+      }
+    });
+  } catch (error: any) {
+    logger.error({ error }, "Error fetching public branding");
+    res.status(HttpStatusCodes.INTERNAL_SERVER_ERROR).json({
+      success: false,
+      message: "Internal server error"
+    });
+  }
+};
+
 export default {
   getOrganizations,
   getOrganizationById,
   updateOrganization,
+  getPublicBranding,
 };

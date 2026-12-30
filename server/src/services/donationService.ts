@@ -3,6 +3,7 @@ import type { Request, Response } from "express";
 import type { PoolClient } from "pg";
 
 import pool from "@src/db/db";
+import { getActiveOrganizationId } from "../common/util/tenantHelper";
 import type { DonationPayload } from "@src/interfaces/donationInterface";
 import HttpStatusCodes from "@src/common/constants/HttpStatusCodes";
 import { getPaginationOffset, LIST_PAGE_SIZE } from "@src/common/pagination";
@@ -150,15 +151,22 @@ const syncPaymentDetails = async (
    GET ALL DONATIONS
    Returns all donations with mapped lookup values.
 ───────────────────────────────────────────────────────── */
-const getDonations = async (_req: Request, res: Response): Promise<void> => {
+const getDonations = async (req: Request, res: Response): Promise<void> => {
   let connection: PoolClient | undefined;
   try {
     connection = await pool.connect();
     const query = "SELECT * FROM public.get_all_donations()";
     const result = await connection.query(query);
+
+    let rows = result.rows || [];
+    const orgId = getActiveOrganizationId(req);
+    if (orgId !== null) {
+      rows = rows.filter((r: any) => Number(r.organization_id) === orgId);
+    }
+
     res
       .status(HttpStatusCodes.OK)
-      .json({ success: true, data: result.rows.map(mapRow) });
+      .json({ success: true, data: rows.map(mapRow) });
   } catch (error: unknown) {
     if (error instanceof Error) {
       logger.error(
@@ -196,7 +204,7 @@ const getDonationById = async (req: Request, res: Response): Promise<void> => {
     connection = await pool.connect();
 
     // Step 1: Get donor_id via FUNCTION
-    const donorQuery = "SELECT * FROM public.get_donor_id_by_donation($1)";
+    const donorQuery = "SELECT * FROM public.get_donor_id_by_donation($1::bigint)";
     const donorResult = await connection.query(donorQuery, [id]);
 
     if (donorResult.rows.length === 0) {
@@ -210,7 +218,7 @@ const getDonationById = async (req: Request, res: Response): Promise<void> => {
     const donorId = donorResult.rows[0].donor_id;
 
     // Step 2: Get full donor data via FUNCTION
-    const query = "SELECT public.get_donor_complete_by_id($1) AS data";
+    const query = "SELECT public.get_donor_complete_by_id($1::bigint) AS data";
     const result = await connection.query(query, [donorId]);
 
     if (!result.rows.length || !result.rows[0].data) {
@@ -225,25 +233,45 @@ const getDonationById = async (req: Request, res: Response): Promise<void> => {
 
     // Use procedural function to fetch complete donation payload (donation, items, payments, receipts)
     const donationDataQuery =
-      "SELECT public.get_donation_complete_by_id($1) AS data";
+      "SELECT public.get_donation_complete_by_id($1::bigint) AS data";
     const donationDataResult = await connection.query(donationDataQuery, [id]);
     const donationData = donationDataResult.rows[0]?.data ?? null;
     const selectedDonation = donationData?.donation ?? null;
     const restrictionResult = await connection.query(
-      `SELECT public.get_donation_restriction_details($1) AS data`,
+      `SELECT public.get_donation_restriction_details($1::bigint) AS data`,
       [id],
     );
     const restrictionData = restrictionResult.rows[0]?.data || {};
+    const isDonationProj = Boolean(
+      restrictionData.is_project_specific ||
+      restrictionData.restricted_project_id ||
+      selectedDonation?.is_project_specific
+    );
+    const donationProjId = restrictionData.restricted_project_id || selectedDonation?.restricted_project_id || "";
+    const donationProjName =
+      restrictionData.restricted_project_name ||
+      restrictionData.project_linked ||
+      selectedDonation?.restricted_project_name ||
+      selectedDonation?.project_linked ||
+      "";
+    const projectDetails = isDonationProj ? {
+      project_id: donationProjId,
+      project_name: donationProjName,
+      project_code: restrictionData.project_code || "",
+      project_status: restrictionData.project_status || "",
+      budget: restrictionData.project_budget || 0,
+      location: restrictionData.project_location || "",
+      district: restrictionData.project_district || "",
+      state: restrictionData.project_state || "",
+      project_numeric_id: restrictionData.project_numeric_id || null,
+    } : null;
+
     if (selectedDonation) {
-      selectedDonation.is_project_specific = Boolean(
-        restrictionData.is_project_specific ||
-          restrictionData.restricted_project_id,
-      );
-      selectedDonation.restricted_project_id =
-        restrictionData.restricted_project_id || "";
-      selectedDonation.restricted_project_name =
-        restrictionData.restricted_project_name || "";
-      selectedDonation.project_linked = restrictionData.project_linked || "";
+      selectedDonation.is_project_specific = isDonationProj;
+      selectedDonation.restricted_project_id = donationProjId;
+      selectedDonation.restricted_project_name = donationProjName;
+      selectedDonation.project_linked = donationProjName;
+      selectedDonation.project_details = projectDetails;
     }
     const itemsResult = { rows: donationData?.items ?? [] };
     const paymentsResult = { rows: donationData?.payments ?? [] };
@@ -272,11 +300,25 @@ const getDonationById = async (req: Request, res: Response): Promise<void> => {
         const payment = mappedPayments.find(
           (p: any) => p.donation_no === don.donation_number
         );
+        const rowIsProj =
+          don.is_project_specific !== undefined
+            ? Boolean(don.is_project_specific)
+            : isDonationProj;
         return {
           ...don,
           status: payment?.payment_status || don.status || "",
           amount: payment?.amount ?? don.amount ?? "",
           payment_method: payment?.payment_method || don.payment_method || "",
+          is_project_specific: rowIsProj,
+          restricted_project_id: rowIsProj
+            ? don.restricted_project_id || donationProjId
+            : "",
+          restricted_project_name: rowIsProj
+            ? don.restricted_project_name || don.project_linked || donationProjName
+            : "",
+          project_linked: rowIsProj
+            ? don.project_linked || don.restricted_project_name || donationProjName
+            : "",
         };
       });
     } else if (mappedPayments.length > 0 || itemsResult.rows.length > 0) {
@@ -294,6 +336,10 @@ const getDonationById = async (req: Request, res: Response): Promise<void> => {
         is_80g_applicable: selectedDonation?.is_80g_applicable || "No",
         is_fcra_donation: selectedDonation?.is_fcra_donation || "No",
         notes: payment.remarks || selectedDonation?.notes || "",
+        is_project_specific: isDonationProj,
+        restricted_project_id: isDonationProj ? donationProjId : "",
+        restricted_project_name: isDonationProj ? donationProjName : "",
+        project_linked: isDonationProj ? donationProjName : "",
       }));
       // If there are in-kind items but no matching payment row, add an in-kind row
       if (itemsResult.rows.length > 0 && selectedDonation) {
@@ -315,6 +361,10 @@ const getDonationById = async (req: Request, res: Response): Promise<void> => {
             is_80g_applicable: selectedDonation.is_80g_applicable || "No",
             is_fcra_donation: selectedDonation.is_fcra_donation || "No",
             notes: selectedDonation.notes || "",
+            is_project_specific: isDonationProj,
+            restricted_project_id: isDonationProj ? donationProjId : "",
+            restricted_project_name: isDonationProj ? donationProjName : "",
+            project_linked: isDonationProj ? donationProjName : "",
           });
         }
       }
@@ -333,6 +383,10 @@ const getDonationById = async (req: Request, res: Response): Promise<void> => {
           is_80g_applicable: selectedDonation.is_80g_applicable,
           is_fcra_donation: selectedDonation.is_fcra_donation,
           notes: selectedDonation.notes,
+          is_project_specific: isDonationProj,
+          restricted_project_id: isDonationProj ? donationProjId : "",
+          restricted_project_name: isDonationProj ? donationProjName : "",
+          project_linked: isDonationProj ? donationProjName : "",
         },
       ];
     } else {
@@ -343,22 +397,30 @@ const getDonationById = async (req: Request, res: Response): Promise<void> => {
       ...donorData,
       ...(selectedDonation || {}),
       donation_id: id,
-      donations: donationsArray.map((donation: any) => ({
-        ...donation,
-        is_project_specific:
-          donation.is_project_specific ??
-          Boolean(selectedDonation?.is_project_specific),
-        restricted_project_id:
-          donation.restricted_project_id ||
-          selectedDonation?.restricted_project_id ||
-          "",
-        restricted_project_name:
-          donation.restricted_project_name ||
-          selectedDonation?.restricted_project_name ||
-          "",
-        project_linked:
-          donation.project_linked || selectedDonation?.project_linked || "",
-      })),
+      is_project_specific: isDonationProj,
+      restricted_project_id: donationProjId,
+      restricted_project_name: donationProjName,
+      project_linked: donationProjName,
+      project_details: projectDetails,
+      donations: donationsArray.map((donation: any) => {
+        const rowIsProj =
+          donation.is_project_specific !== undefined
+            ? Boolean(donation.is_project_specific)
+            : isDonationProj;
+        return {
+          ...donation,
+          is_project_specific: rowIsProj,
+          restricted_project_id: rowIsProj
+            ? donation.restricted_project_id || donationProjId
+            : "",
+          restricted_project_name: rowIsProj
+            ? donation.restricted_project_name || donation.project_linked || donationProjName
+            : "",
+          project_linked: rowIsProj
+            ? donation.project_linked || donation.restricted_project_name || donationProjName
+            : "",
+        };
+      }),
       donation_items: itemsResult.rows,
       payment_transactions: mappedPayments,
       receipts: receiptsResult.rows,
@@ -394,9 +456,10 @@ const addDonation = async (req: Request, res: Response): Promise<void> => {
   try {
     connection = await pool.connect();
     const payload = req.body as DonationPayload;
+    const orgId = getActiveOrganizationId(req);
 
-    const query = "SELECT public.save_donor_complete($1) AS id";
-    const result = await connection.query(query, [JSON.stringify(payload)]);
+    const query = "SELECT public.save_donor_complete($1::jsonb, $2::bigint) AS id";
+    const result = await connection.query(query, [JSON.stringify(payload), orgId]);
     const returnedDonorId = result.rows[0]?.id;
 
     res.status(HttpStatusCodes.OK).json({
@@ -431,9 +494,10 @@ const updateDonation = async (req: Request, res: Response): Promise<void> => {
   try {
     connection = await pool.connect();
     const payload = req.body as DonationPayload;
+    const orgId = getActiveOrganizationId(req);
 
-    const query = "SELECT public.save_donor_complete($1) AS id";
-    const result = await connection.query(query, [JSON.stringify(payload)]);
+    const query = "SELECT public.save_donor_complete($1::jsonb, $2::bigint) AS id";
+    const result = await connection.query(query, [JSON.stringify(payload), orgId]);
 
     res.status(HttpStatusCodes.OK).json({
       success: true,
@@ -473,7 +537,7 @@ const deleteDonation = async (req: Request, res: Response): Promise<void> => {
     }
     const id = parsed.data.id;
     connection = await pool.connect();
-    const query = "SELECT public.delete_donation($1) AS id";
+    const query = "SELECT public.delete_donation($1::bigint) AS id";
     await connection.query(query, [id]);
     res
       .status(HttpStatusCodes.OK)
@@ -510,16 +574,19 @@ const saveTab = async (req: Request, res: Response): Promise<void> => {
       return;
     }
     const { tabIndex, donorId, donationId, data } = parsed.data;
+    const orgId = getActiveOrganizationId(req);
 
     connection = await pool.connect();
 
     let query = "";
     let parentId: number | null = null;
+    let queryParams: any[] = [];
 
     switch (Number(tabIndex)) {
       case 0: {
-        query = "SELECT public.save_donor_profile($1, $2) AS id";
+        query = "SELECT public.save_donor_profile($1::bigint, $2::jsonb, $3::bigint) AS id";
         parentId = donorId ? Number(donorId) : null;
+        queryParams = [parentId, JSON.stringify(data), orgId];
         
         const donorData = data as any;
         if (donorData?.donor_name?.trim().toLowerCase() === "anonymous donor") {
@@ -532,15 +599,17 @@ const saveTab = async (req: Request, res: Response): Promise<void> => {
         break;
       }
       case 1: {
-        query = "SELECT public.save_donor_contact($1, $2) AS id";
+        query = "SELECT public.save_donor_contact($1::bigint, $2::jsonb) AS id";
         parentId = Number(donorId);
+        queryParams = [parentId, JSON.stringify(data)];
         const contactData = data as any;
         const dupCheckResult = await connection.query(
-          "SELECT public.check_donor_contact_duplicate($1, $2, $3) AS result",
+          "SELECT public.check_donor_contact_duplicate($1::bigint, $2::text, $3::text, $4::bigint) AS result",
           [
             parentId ?? 0,
             contactData?.mobile ?? null,
             contactData?.email ?? null,
+            orgId,
           ],
         );
         const dupCheck = dupCheckResult.rows[0]?.result;
@@ -561,45 +630,61 @@ const saveTab = async (req: Request, res: Response): Promise<void> => {
         break;
       }
       case 2:
-        query = "SELECT public.save_donor_bank_details($1, $2) AS id";
+        query = "SELECT public.save_donor_bank_details($1::bigint, $2::jsonb) AS id";
         parentId = Number(donorId);
+        queryParams = [parentId, JSON.stringify(data)];
         break;
       case 3:
-        query = "SELECT public.save_donor_documents($1, $2) AS id";
+        query = "SELECT public.save_donor_documents($1::bigint, $2::jsonb) AS id";
         parentId = Number(donorId);
+        queryParams = [parentId, JSON.stringify(data)];
         break;
       case 4:
-        query = "SELECT public.save_donor_csr($1, $2) AS id";
+        query = "SELECT public.save_donor_csr($1::bigint, $2::jsonb) AS id";
         parentId = Number(donorId);
+        queryParams = [parentId, JSON.stringify(data)];
         break;
       case 5:
-        query = "SELECT public.save_donor_mou($1, $2) AS id";
+        query = "SELECT public.save_donor_mou($1::bigint, $2::jsonb) AS id";
         parentId = Number(donorId);
+        queryParams = [parentId, JSON.stringify(data)];
         break;
-      case 6:
-        query = "SELECT public.save_donation_record($1, $2) AS id";
+      case 6: {
+        query = "SELECT public.save_donation_record($1::bigint, $2::jsonb) AS id";
         parentId = Number(donorId);
+        queryParams = [parentId, JSON.stringify(data)];
         break;
+      }
       case 7:
-        query = "SELECT public.save_donor_pledges($1, $2) AS id";
+        query = "SELECT public.save_donor_pledges($1::bigint, $2::jsonb) AS id";
         parentId = Number(donorId);
+        queryParams = [parentId, JSON.stringify(data)];
         break;
       case 8:
-        query = "SELECT public.save_donor_communications($1, $2) AS id";
+        query = "SELECT public.save_donor_communications($1::bigint, $2::jsonb) AS id";
         parentId = Number(donorId);
+        queryParams = [parentId, JSON.stringify(data)];
         break;
       case 9:
-        query = "SELECT public.save_donation_items($1, $2) AS id";
+        query = "SELECT public.save_donation_items($1::bigint, $2::jsonb) AS id";
         parentId = Number(donationId);
+        queryParams = [parentId, JSON.stringify(data)];
         break;
       case 10:
-        query = "SELECT public.save_payment_transactions($1, $2) AS id";
+        query = "SELECT public.save_payment_transactions($1::bigint, $2::jsonb) AS id";
         parentId = Number(donationId);
+        queryParams = [parentId, JSON.stringify(data)];
         break;
-      case 11:
-        query = "SELECT public.save_receipts($1, $2) AS id";
+      case 11: {
+        query = "SELECT public.save_receipts($1::bigint, $2::jsonb) AS id";
         parentId = Number(donationId);
+        let queryData: any = data;
+        if (data && !Array.isArray(data) && (data as any).receipts) {
+          queryData = (data as any).receipts;
+        }
+        queryParams = [parentId, JSON.stringify(queryData)];
         break;
+      }
       default:
         res
           .status(HttpStatusCodes.BAD_REQUEST)
@@ -634,13 +719,11 @@ const saveTab = async (req: Request, res: Response): Promise<void> => {
 
     let result;
     try {
-      let queryData: any = data;
       let pdfBase64Data: string | null = null;
-      if (numericTab === 11 && data && !Array.isArray(data) && (data as any).receipts) {
-        queryData = (data as any).receipts;
+      if (numericTab === 11 && data && !Array.isArray(data) && (data as any).pdfBase64) {
         pdfBase64Data = (data as any).pdfBase64;
       }
-      result = await connection.query(query, [parentId, JSON.stringify(queryData)]);
+      result = await connection.query(query, queryParams);
       
       // Save PDF to disk if provided
       if (numericTab === 11 && pdfBase64Data && result.rows[0]?.id) {
@@ -660,10 +743,58 @@ const saveTab = async (req: Request, res: Response): Promise<void> => {
           
           // Update DB with the URL/Path
           const fileUrl = `/uploads/receipts/${fileName}`;
-          await connection.query('SELECT public.fn_update_receipt_pdf_url($2, $1)', [fileUrl, donationId]);
+          await connection.query('SELECT public.fn_update_receipt_pdf_url($2::bigint, $1::text)', [fileUrl, donationId]);
           logger.info({ donationId, fileUrl }, "Receipt PDF saved to disk and DB updated");
         } catch (err) {
           logger.error({ err, donationId }, "Failed to save receipt PDF to disk");
+        }
+      }
+
+      // Update organization_id on saved records
+      if (orgId !== null) {
+        const returnedId = result?.rows?.[0]?.id;
+        const targetDonorId = (numericTab === 0 ? returnedId : parentId) || returnedId;
+
+        if (numericTab === 0 && returnedId) {
+          await connection.query(
+            "SELECT public.fn_assign_organization('donors', $1::bigint, $2::bigint)",
+            [returnedId, orgId]
+          );
+        } else if (numericTab === 1 && targetDonorId) {
+          await connection.query(
+            "SELECT public.fn_assign_organization('donors', $1::bigint, $2::bigint)",
+            [targetDonorId, orgId]
+          );
+        } else if (numericTab === 6 && returnedId) {
+          const createdId = returnedId;
+          await connection.query(
+            "SELECT public.fn_assign_organization('donations', $1::bigint, $2::bigint)",
+            [createdId, orgId]
+          );
+          await connection.query(
+            "SELECT public.fn_assign_organization('donation_items', $1::bigint, $2::bigint, 'donation_id')",
+            [createdId, orgId]
+          );
+        } else if (numericTab === 9 && parentId) {
+          await connection.query(
+            "SELECT public.fn_assign_organization('donation_items', $1::bigint, $2::bigint, 'donation_id')",
+            [parentId, orgId]
+          );
+        } else if (numericTab === 10 && parentId) {
+          await connection.query(
+            "SELECT public.fn_assign_organization('donation_payment_transactions', $1::bigint, $2::bigint, 'donation_id')",
+            [parentId, orgId]
+          );
+        } else if (numericTab === 11 && parentId) {
+          await connection.query(
+            "SELECT public.fn_assign_organization('donation_receipts', $1::bigint, $2::bigint, 'donation_id')",
+            [parentId, orgId]
+          );
+        } else if (targetDonorId && numericTab <= 8) {
+          await connection.query(
+            "SELECT public.fn_assign_donor_organization($1::bigint, $2::bigint, $3::integer)",
+            [targetDonorId, orgId, numericTab]
+          );
         }
       }
     } catch (dbError: any) {
@@ -964,7 +1095,14 @@ const getDonors = async (req: Request, res: Response): Promise<void> => {
     connection = await pool.connect();
     const query = "SELECT * FROM public.get_donors_list()";
     const result = await connection.query(query);
-    res.status(HttpStatusCodes.OK).json({ success: true, data: result.rows });
+    let rows = result.rows || [];
+    const orgId = getActiveOrganizationId(req);
+    if (orgId !== null) {
+      rows = rows.filter(
+        (r: any) => Number(r.organization_id) === orgId,
+      );
+    }
+    res.status(HttpStatusCodes.OK).json({ success: true, data: rows });
   } catch (error: unknown) {
     if (error instanceof Error) {
       logger.error(
@@ -1124,34 +1262,31 @@ const getDonorsPaginated = async (
     const category = req.query.category || "All";
     const status = req.query.status || "All";
 
+    const orgId = getActiveOrganizationId(req);
+
     connection = await pool.connect();
     const countResult = await connection.query(
-      "SELECT public.get_donors_list_count($1, $2, $3, $4) AS total_count",
-      [search, type, category, status],
+      "SELECT public.get_donors_list_count($1, $2, $3, $4, $5) AS total_count",
+      [search, type, category, status, orgId],
     );
     const statsResult = await connection.query(
-      "SELECT * FROM public.get_donors_stats($1, $2, $3, $4)",
-      [null, "All", "All", "All"],
+      "SELECT * FROM public.get_donors_stats($1, $2, $3, $4, $5)",
+      [search, type, category, status, orgId],
     );
-    const query =
-      "SELECT * FROM public.get_donors_list_paginated($1, $2, $3, $4, $5, $6)";
-    const result = await connection.query(query, [
-      limit,
-      offset,
-      search,
-      type,
-      category,
-      status,
-    ]);
+    const result = await connection.query(
+      "SELECT * FROM public.get_donors_list_paginated($1, $2, $3, $4, $5, $6, $7)",
+      [limit, offset, search, type, category, status, orgId],
+    );
 
     const totalCount = Number(countResult.rows[0]?.total_count) || 0;
     const statsRow = statsResult.rows[0] || {};
+    const rows = result.rows || [];
 
     res
       .status(HttpStatusCodes.OK)
       .json({
         success: true,
-        data: result.rows,
+        data: rows,
         total: totalCount,
         limit,
         stats: {
@@ -1185,16 +1320,17 @@ const getDonationsPaginated = async (
     const status = req.query.status || "All";
 
     connection = await pool.connect();
+    const orgId = getActiveOrganizationId(req);
     const countResult = await connection.query(
-      "SELECT public.get_donations_list_count($1, $2, $3, $4) AS total_count",
-      [search, donor, type, status],
+      "SELECT public.get_donations_list_count($1, $2, $3, $4, $5) AS total_count",
+      [search, donor, type, status, orgId],
     );
     const statsResult = await connection.query(
-      "SELECT * FROM public.get_donations_stats($1, $2, $3, $4)",
-      [search, donor, type, status],
+      "SELECT * FROM public.get_donations_stats($1, $2, $3, $4, $5)",
+      [search, donor, type, status, orgId],
     );
     const query =
-      "SELECT * FROM public.get_donations_list_paginated($1, $2, $3, $4, $5, $6)";
+      "SELECT * FROM public.get_donations_list_paginated($1, $2, $3, $4, $5, $6, $7)";
     const result = await connection.query(query, [
       limit,
       offset,
@@ -1202,16 +1338,22 @@ const getDonationsPaginated = async (
       donor,
       type,
       status,
+      orgId,
     ]);
 
     const totalCount = Number(countResult.rows[0]?.total_count) || 0;
     const statsRow = statsResult.rows[0] || {};
+    const rows = (result.rows || []).map((row: any) => ({
+      ...row,
+      status: row.payment_status || row.status || null,
+      payment_status: row.payment_status || row.status || null,
+    }));
 
     res
       .status(HttpStatusCodes.OK)
       .json({
         success: true,
-        data: result.rows,
+        data: rows,
         total: totalCount,
         limit,
         stats: {
@@ -1260,9 +1402,15 @@ const getDonorNames = async (req: Request, res: Response): Promise<void> => {
     connection = await pool.connect();
     const query = "SELECT * FROM public.get_donor_names()";
     const result = await connection.query(query);
+    let rows = result.rows || [];
+    const orgId = getActiveOrganizationId(req);
+    if (orgId !== null) {
+      rows = rows.filter((r: any) => Number(r.organization_id) === orgId);
+    }
+
     res
       .status(HttpStatusCodes.OK)
-      .json({ success: true, data: result.rows.map((r) => r.donor_name) });
+      .json({ success: true, data: rows.map((r) => r.donor_name) });
   } catch (error: unknown) {
     logger.error({ error }, "Error fetching donor names");
     res

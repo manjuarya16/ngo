@@ -6,6 +6,7 @@ import type { PoolClient } from "pg";
 import pool from "@src/db/db";
 import type { BranchInterface } from "@src/interfaces/branchInterface";
 import HttpStatusCodes from "@src/common/constants/HttpStatusCodes";
+import { getActiveOrganizationId } from "../common/util/tenantHelper";
 
 const logger = pino();
 
@@ -15,16 +16,22 @@ const getBranchDetails = async (req: Request, res: Response): Promise<void> => {
   try {
     connection = await pool.connect();
 
-    const query = "SELECT * FROM public.get_all_branches()";
-    const result = await connection.query(query);
-    // Only exclude branches with status explicitly set to false
-    const branches: BranchInterface[] = result.rows.filter(
-      (b: any) => b.status !== false,
+    const orgId = getActiveOrganizationId(req);
+    const result = await connection.query(
+      "SELECT * FROM public.get_all_branches($1::bigint)",
+      [orgId],
     );
+
+    // Normalize: coerce id to number, default null status to true
+    const normalized = (result.rows || []).map((b: any) => ({
+      ...b,
+      id: Number(b.id),
+      status: b.status ?? true,
+    }));
 
     res.status(HttpStatusCodes.OK).json({
       success: true,
-      data: branches,
+      data: normalized,
     });
   } catch (error: unknown) {
     if (error instanceof Error) {
@@ -98,7 +105,9 @@ const addBranch = async (req: Request, res: Response): Promise<void> => {
       await connection.query("SELECT public.unset_all_main_branches()");
     }
 
-    const query = "SELECT * FROM public.add_branch($1,$2,$3,$4,$5,$6,$7,$8,$9)";
+    const orgId = getActiveOrganizationId(req);
+
+    const query = "SELECT * FROM public.add_branch($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)";
     const result = await connection.query(query, [
       branches_id,
       name,
@@ -109,11 +118,18 @@ const addBranch = async (req: Request, res: Response): Promise<void> => {
       created_by,
       status,
       is_main,
+      orgId,
     ]);
+
+    const raw = result.rows[0];
+    const normalized = raw
+      ? { ...raw, id: Number(raw.id), status: raw.status ?? true }
+      : null;
+
     res.status(HttpStatusCodes.CREATED).json({
       success: true,
       message: "Branch added successfully",
-      data: result.rows[0],
+      data: normalized,
     });
   } catch (error: any) {
     if (error instanceof Error) {
@@ -219,9 +235,67 @@ const deleteBranch = async (req: Request, res: Response): Promise<void> => {
       return;
     }
 
+    // 1. Check if branch exists
+    const branchRes = await connection.query(
+      "SELECT id, name, is_main FROM public.branches WHERE id = $1",
+      [id],
+    );
+    if (branchRes.rows.length === 0) {
+      res.status(HttpStatusCodes.NOT_FOUND).json({
+        success: false,
+        message: "Branch not found",
+      });
+      return;
+    }
+
+    const branch = branchRes.rows[0];
+
+    // 2. Prevent deleting the main/primary branch
+    if (branch.is_main) {
+      res.status(HttpStatusCodes.CONFLICT).json({
+        success: false,
+        message: `Branch "${branch.name}" is designated as the Main Branch and cannot be deleted.`,
+      });
+      return;
+    }
+
+    // 3. Check for usage across all referencing tables
+    const [userRes, volRes, donRes, roleRes, orgRes] = await Promise.all([
+      connection.query("SELECT COUNT(1) AS cnt FROM public.users WHERE branch_id = $1", [id]),
+      connection.query("SELECT COUNT(1) AS cnt FROM public.volunteers WHERE branch_id = $1", [id]),
+      connection.query("SELECT COUNT(1) AS cnt FROM public.donations WHERE branch_id = $1", [id]),
+      connection.query("SELECT COUNT(1) AS cnt FROM public.roles WHERE branch_id = $1 AND COALESCE(status, TRUE) = TRUE", [id]),
+      connection.query("SELECT COUNT(1) AS cnt FROM public.organizations WHERE primary_branch_id = $1", [id]),
+    ]);
+
+    const userCount = Number(userRes.rows[0]?.cnt || 0);
+    const volCount = Number(volRes.rows[0]?.cnt || 0);
+    const donCount = Number(donRes.rows[0]?.cnt || 0);
+    const roleCount = Number(roleRes.rows[0]?.cnt || 0);
+    const orgCount = Number(orgRes.rows[0]?.cnt || 0);
+
+    const reasons: string[] = [];
+    if (userCount > 0) reasons.push(`${userCount} user(s)`);
+    if (volCount > 0) reasons.push(`${volCount} volunteer(s)`);
+    if (donCount > 0) reasons.push(`${donCount} donation(s)`);
+    if (roleCount > 0) reasons.push(`${roleCount} role(s)`);
+    if (orgCount > 0) reasons.push("Organization primary branch");
+
+    if (reasons.length > 0) {
+      res.status(HttpStatusCodes.CONFLICT).json({
+        success: false,
+        message: `Cannot delete branch "${branch.name}" because it is currently in use (${reasons.join(", ")}). Please reassign these records before deleting this branch.`,
+      });
+      return;
+    }
+
+    // 4. Soft delete the branch
     const query = "SELECT public.delete_branch($1,$2)";
 
-    const result = await connection.query(query, [id, deleted_by || 1]);
+    const result = await connection.query(query, [
+      id,
+      deleted_by || (req as any).user?.id || 1,
+    ]);
 
     res.status(HttpStatusCodes.OK).json({
       success: true,

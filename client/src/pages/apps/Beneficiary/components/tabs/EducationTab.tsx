@@ -135,7 +135,7 @@ const EducationTab: React.FC<EducationTabProps> = ({
 
   return (
     <div className="space-y-6">
-      <div className="bg-slate-50 p-6 rounded-lg border border-slate-200">
+      <div className="bg-white dark:bg-gray-800 p-6 rounded-lg border border-gray-200 dark:border-gray-700">
         <h3 className="font-semibold mb-4">
           {editingIndex !== null
             ? "Edit Education Detail"
@@ -366,7 +366,7 @@ const EducationTab: React.FC<EducationTabProps> = ({
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full table-auto">
-              <thead className="bg-slate-100">
+              <thead className="bg-transparent border-b border-gray-200 dark:border-gray-700">
                 <tr>
                   <th className="p-3 text-left">Education Status</th>
                   <th className="p-3 text-left">School Name</th>

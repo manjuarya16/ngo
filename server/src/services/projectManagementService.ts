@@ -5,21 +5,39 @@ import type { PoolClient } from "pg";
 import pool from "@src/db/db";
 import HttpStatusCodes from "@src/common/constants/HttpStatusCodes";
 import { getPaginationOffset, LIST_PAGE_SIZE } from "@src/common/pagination";
+import { getActiveOrganizationId } from "@src/common/util/tenantHelper";
 import type { ProjectSaveTabPayload } from "@src/interfaces/projectManagementInterface";
 
+
+const toLocalYYYYMMDD = (dateVal: any) => {
+  if (!dateVal) return null;
+  const d = new Date(dateVal);
+  if (isNaN(d.getTime())) return null;
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+};
 const logger = pino();
 
 const isUuid = (v: string) =>
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
 
-const getProjects = async (_req: Request, res: Response): Promise<void> => {
+const getProjects = async (req: Request, res: Response): Promise<void> => {
   let connection: PoolClient | undefined;
   try {
     connection = await pool.connect();
     const result = await connection.query(
       "SELECT * FROM public.get_all_projects()",
     );
-    res.status(HttpStatusCodes.OK).json({ success: true, data: result.rows });
+    let rows = result.rows;
+    const orgId = getActiveOrganizationId(req);
+    if (orgId !== null) {
+      rows = rows.filter(
+        (r: any) => r.organization_id === null || Number(r.organization_id) === orgId,
+      );
+    }
+    res.status(HttpStatusCodes.OK).json({ success: true, data: rows });
   } catch (error: unknown) {
     logger.error(error, "Error fetching projects");
     res.status(HttpStatusCodes.INTERNAL_SERVER_ERROR).json({
@@ -31,15 +49,19 @@ const getProjects = async (_req: Request, res: Response): Promise<void> => {
   }
 };
 
-const getProjectFunds = async (_req: Request, res: Response): Promise<void> => {
+const getProjectFunds = async (req: Request, res: Response): Promise<void> => {
   let connection: PoolClient | undefined;
   try {
     connection = await pool.connect();
+    const orgId = getActiveOrganizationId(req);
     const [summaryResult, balancesResult, donationsResult] = await Promise.all([
-      connection.query("SELECT * FROM public.fn_get_project_fund_summary()"),
-      connection.query("SELECT * FROM public.fn_get_project_fund_balances()"),
-      connection.query("SELECT * FROM public.fn_get_project_fund_donations()"),
+      connection.query("SELECT * FROM public.fn_get_project_fund_summary($1::bigint)", [orgId]),
+      connection.query("SELECT * FROM public.fn_get_project_fund_balances($1::bigint)", [orgId]),
+      connection.query("SELECT * FROM public.fn_get_project_fund_donations($1::bigint)", [orgId]),
     ]);
+
+    const balances = balancesResult.rows;
+    const donations = donationsResult.rows;
 
     res.status(HttpStatusCodes.OK).json({
       success: true,
@@ -47,11 +69,13 @@ const getProjectFunds = async (_req: Request, res: Response): Promise<void> => {
         summary: summaryResult.rows[0] || {
           total_received: 0,
           total_spent: 0,
+          reserved_utilized: 0,
+          general_fund_used: 0,
           balance: 0,
           funded_projects: 0,
         },
-        balances: balancesResult.rows,
-        donations: donationsResult.rows,
+        balances,
+        donations,
       },
     });
   } catch (error: unknown) {
@@ -77,12 +101,23 @@ const getProjectInventory = async (
         ? req.query.projectId
         : null;
 
+    const orgId = getActiveOrganizationId(req);
+
     const projectsResult = await connection.query(
-      "SELECT * FROM public.fn_get_project_inventory_project_options()",
+      "SELECT * FROM public.fn_get_project_inventory_project_options($1::bigint)",
+      [orgId]
     );
 
-    const selectedProjectId =
-      requestedProjectId || projectsResult.rows[0]?.project_id || null;
+    let selectedProjectId = projectsResult.rows[0]?.project_id || null;
+
+    if (requestedProjectId) {
+      const isValidProject = projectsResult.rows.some(
+        (p) => String(p.project_id) === String(requestedProjectId)
+      );
+      if (isValidProject) {
+        selectedProjectId = requestedProjectId;
+      }
+    }
 
     if (!selectedProjectId) {
       res.status(HttpStatusCodes.OK).json({
@@ -90,13 +125,16 @@ const getProjectInventory = async (
         data: {
           projects: [],
           selectedProjectId: null,
-        stockIn: [],
-        stockOut: [],
-        ledger: [],
-        funds: [],
+          stockIn: [],
+          stockOut: [],
+          ledger: [],
+          funds: [],
+          fundDonations: [],
           fundSummary: {
             total_received: 0,
             total_spent: 0,
+            reserved_utilized: 0,
+            general_fund_used: 0,
             balance: 0,
           },
         },
@@ -104,19 +142,23 @@ const getProjectInventory = async (
       return;
     }
 
-    const [inventoryResult, fundsResult, fundSummaryResult] =
+    const [inventoryResult, fundDonationsResult, fundTransactionsResult, fundSummaryResult] =
       await Promise.all([
         connection.query(
-          `SELECT * FROM public.fn_get_project_inventory_transactions($1)`,
-          [selectedProjectId],
+          `SELECT * FROM public.fn_get_project_inventory_transactions($1::uuid, $2::bigint)`,
+          [selectedProjectId, orgId],
         ),
         connection.query(
-          "SELECT * FROM public.fn_get_project_fund_donations_by_project($1)",
-          [selectedProjectId],
+          "SELECT * FROM public.fn_get_project_fund_donations_by_project($1::uuid, $2::bigint)",
+          [selectedProjectId, orgId],
         ),
         connection.query(
-          "SELECT * FROM public.fn_get_project_fund_summary_by_project($1)",
-          [selectedProjectId],
+          "SELECT * FROM public.fn_get_project_fund_transactions_by_project($1::uuid, $2::bigint)",
+          [selectedProjectId, orgId],
+        ),
+        connection.query(
+          "SELECT * FROM public.fn_get_project_fund_summary_by_project($1::uuid, $2::bigint)",
+          [selectedProjectId, orgId],
         ),
       ]);
 
@@ -129,10 +171,13 @@ const getProjectInventory = async (
         stockIn: inventoryRows.filter((row) => row.txn_type === "IN"),
         stockOut: inventoryRows.filter((row) => row.txn_type === "OUT"),
         ledger: inventoryRows,
-        funds: fundsResult.rows,
+        funds: fundTransactionsResult.rows,
+        fundDonations: fundDonationsResult.rows,
         fundSummary: fundSummaryResult.rows[0] || {
           total_received: 0,
           total_spent: 0,
+          reserved_utilized: 0,
+          general_fund_used: 0,
           balance: 0,
         },
       },
@@ -159,22 +204,26 @@ const getProjectsPaginated = async (
     const search = (req.query.search as string)?.trim() || null;
     const status = (req.query.status as string) || "All";
 
+    const orgId = getActiveOrganizationId(req);
+
     connection = await pool.connect();
-    // Global summary (no filters) for stable stat cards
+    // Global summary (no search/status filters, but org-scoped) for stable stat cards
     const globalSummaryResult = await connection.query(
-      "SELECT * FROM public.get_projects_summary(NULL, 'All')",
+      "SELECT * FROM public.get_projects_summary(NULL, 'All', $1)",
+      [orgId],
     );
     // Filtered summary for pagination count
     const filteredSummaryResult = await connection.query(
-      "SELECT * FROM public.get_projects_summary($1, $2)",
-      [search, status],
+      "SELECT * FROM public.get_projects_summary($1, $2, $3)",
+      [search, status, orgId],
     );
     const pageResult = await connection.query(
-      "SELECT * FROM public.get_projects_list_paginated($1, $2, $3, $4)",
-      [limit, offset, search, status],
+      "SELECT * FROM public.get_projects_list_paginated($1, $2, $3, $4, $5)",
+      [limit, offset, search, status, orgId],
     );
     const globalRestrictedBudgetResult = await connection.query(
-      "SELECT public.fn_get_project_restricted_budget_total() AS total_budget",
+      "SELECT public.fn_get_project_restricted_budget_total($1) AS total_budget",
+      [orgId],
     );
 
     const globalRow = globalSummaryResult.rows[0] || {
@@ -383,7 +432,25 @@ const saveTab = async (req: Request, res: Response): Promise<void> => {
         }
       }
 
-      const payload = { ...projectDetailsData, address_id: addressId };
+      let stateName = (projectDetailsData.state as string)?.trim() || null;
+      let cityName = (projectDetailsData.district as string)?.trim() || null;
+      if (stateId && !stateName) {
+        const sRes = await connection.query("SELECT name FROM public.states WHERE id = $1", [stateId]);
+        stateName = sRes.rows[0]?.name || null;
+      }
+      if (cityId && !cityName) {
+        const cRes = await connection.query("SELECT city FROM public.cities WHERE id = $1", [cityId]);
+        cityName = cRes.rows[0]?.city || null;
+      }
+
+      const orgId = getActiveOrganizationId(req);
+      const payload = {
+        ...projectDetailsData,
+        state: stateName,
+        district: cityName,
+        address_id: addressId,
+        organization_id: orgId,
+      };
       const result = await connection.query(
         "SELECT public.save_project_details($1, $2) AS id",
         [Number(parentId), JSON.stringify(payload)],
@@ -453,9 +520,18 @@ const saveTab = async (req: Request, res: Response): Promise<void> => {
       JSON.stringify(finalData ?? {}),
     ]);
 
+    const savedProjectId = result.rows[0]?.id ?? projectId;
+    const orgId = getActiveOrganizationId(req);
+    if (savedProjectId && orgId !== null) {
+      await connection.query(
+        "SELECT public.fn_assign_project_organization($1, $2)",
+        [savedProjectId, orgId],
+      );
+    }
+
     res.status(HttpStatusCodes.OK).json({
       success: true,
-      data: { projectId: result.rows[0]?.id ?? projectId },
+      data: { projectId: savedProjectId },
       message: `Project tab ${numericTab} saved successfully`,
     });
   } catch (error: unknown) {
@@ -482,6 +558,7 @@ const addProjectExpense = async (
       expense_category,
       expense_date,
       amount,
+      fund_source,
       payment_mode,
       description,
       receipt_path,
@@ -544,6 +621,7 @@ const addProjectExpense = async (
       expense_category: string | null;
       expense_date: string;
       amount: string;
+      fund_source: string | null;
       payment_mode: string | null;
       description: string | null;
       receipt_path: string | null;
@@ -551,7 +629,7 @@ const addProjectExpense = async (
       created_by: number | null;
       created_at: string;
     }>(
-      `SELECT * FROM public.fn_add_project_expense_full($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+      `SELECT * FROM public.fn_add_project_expense_full($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
       [
         resolvedProjectId,
         resolvedBudgetId,
@@ -563,6 +641,7 @@ const addProjectExpense = async (
         receipt_path ?? null,
         approved_by ?? null,
         created_by ?? null,
+        fund_source ?? "Project Reserved Fund",
       ],
     );
 
@@ -896,7 +975,7 @@ const issueProjectAsset = async (
         qtyNum,
         projectUuid,
         budgetUuid,
-        issue_date || new Date().toISOString().slice(0, 10),
+        issue_date || toLocalYYYYMMDD(new Date()),
         issued_to || null,
         remarks || null,
         Number(unit_cost) || 0,
@@ -976,7 +1055,7 @@ const issueProjectInventory = async (
         projectUuid,
         sourceId,
         qtyNum,
-        issue_date || new Date().toISOString().slice(0, 10),
+        issue_date || toLocalYYYYMMDD(new Date()),
         issued_by || null,
         purpose || null,
         remarks || null,
@@ -1062,18 +1141,21 @@ const deleteProject = async (req: Request, res: Response): Promise<void> => {
   }
 };
 
-const getDropdowns = async (_req: Request, res: Response): Promise<void> => {
+const getDropdowns = async (req: Request, res: Response): Promise<void> => {
   let connection: PoolClient | undefined;
   try {
     connection = await pool.connect();
+    const orgId = getActiveOrganizationId(req);
 
     const dropdownResult = await connection.query(
-      "SELECT public.fn_get_project_dropdowns() AS data",
+      "SELECT public.fn_get_project_dropdowns($1::bigint) AS data",
+      [orgId],
     );
     const dropdowns = dropdownResult.rows[0]?.data || {};
 
     const programsResult = await connection.query(
-      "SELECT public.fn_get_project_programs() AS data",
+      "SELECT public.fn_get_project_programs($1::bigint) AS data",
+      [orgId],
     );
     const programs = programsResult.rows[0]?.data || [];
 

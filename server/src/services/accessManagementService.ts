@@ -3,6 +3,7 @@ import type { Request, Response } from "express";
 import type { PoolClient } from "pg";
 
 import pool from "@src/db/db";
+import { getActiveOrganizationId } from "@src/common/util/tenantHelper";
 import HttpStatusCodes from "@src/common/constants/HttpStatusCodes";
 import type {
   ModuleAccessInterface,
@@ -20,8 +21,37 @@ const getActorId = (req: Request, fallback?: number) => {
 
 const isAdminUser = async (connection: PoolClient, req: Request) => {
   const user = getRequestUser(req);
-  const roleId = Number(user.role_id);
 
+  // 1. Root Super Admin or explicit super admin flag
+  if (user.is_super_admin === true || user.is_super_admin === "true") {
+    return true;
+  }
+
+  // 2. Explicit ID = 0 or Role ID = 1 (System / Super Admin)
+  if (Number(user.id) === 0 || Number(user.role_id) === 1) {
+    return true;
+  }
+
+  // 3. Super Admin panel users without an organization_id
+  if (!user.organization_id) {
+    if (user.role_name && String(user.role_name).toLowerCase().includes("admin")) {
+      return true;
+    }
+    if (user.role_id) {
+      const result = await connection.query(
+        "SELECT * FROM public.get_role_by_id($1)",
+        [Number(user.role_id)],
+      );
+      const role = result.rows[0];
+      if (String(role?.name || "").toLowerCase().includes("admin")) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  // 4. Tenant Admin
+  const roleId = Number(user.role_id);
   if (!roleId) return false;
 
   const result = await connection.query(
@@ -107,6 +137,7 @@ const saveRoleAccess = async (req: Request, res: Response): Promise<void> => {
     connection = await pool.connect();
     if (await rejectIfNotAdmin(connection, req, res)) return;
 
+    const orgId = getActiveOrganizationId(req);
     const { role_id, access, updated_by }: SaveRoleAccessInterface = req.body;
     const roleId = Number(role_id);
 
@@ -128,8 +159,8 @@ const saveRoleAccess = async (req: Request, res: Response): Promise<void> => {
     }));
 
     const result = await connection.query(
-      "SELECT * FROM public.save_role_access($1,$2::jsonb,$3)",
-      [roleId, JSON.stringify(normalizedAccess), getActorId(req, updated_by)],
+      "SELECT * FROM public.save_role_access($1, $2::jsonb, $3, $4::bigint)",
+      [roleId, JSON.stringify(normalizedAccess), getActorId(req, updated_by), orgId],
     );
 
     res.status(HttpStatusCodes.OK).json({

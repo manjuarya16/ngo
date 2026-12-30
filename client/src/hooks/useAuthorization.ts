@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { useAuthStore } from "@/store";
 import { isTokenExpired, getToken } from "@/lib/auth-utils";
+import { getSuperAdminTokenPayload } from "@/lib/superAdminToken";
 
 /**
  * Hook to check and handle authorization
@@ -11,25 +12,37 @@ export const useAuthorization = () => {
   const navigate = useNavigate();
   const { user, token, userLoggedIn } = useAuthStore();
 
+  const superAdminPayload = getSuperAdminTokenPayload();
+  const isStaticSuperAdmin = !!sessionStorage.getItem("super_admin_session") && !isTokenExpired(sessionStorage.getItem("super_admin_session"));
+  const isRealSuperAdmin = user && (user.organization_id === null || user.organization_id === undefined);
+  const isAdminRoute = window.location.pathname.startsWith("/admin");
+
   useEffect(() => {
+    if ((isStaticSuperAdmin || isRealSuperAdmin) && isAdminRoute) {
+      return;
+    }
+
     // Check authentication on mount
     const authToken = token || getToken();
 
     if (!authToken || isTokenExpired(authToken) || !userLoggedIn) {
-      console.warn("Authorization check failed - redirecting to login");
-      navigate("/auth/login");
+      if (!isStaticSuperAdmin) {
+        console.warn("Authorization check failed - redirecting to login");
+        navigate("/auth/login");
+      }
     }
-  }, [token, user, userLoggedIn, navigate]);
+  }, [token, user, userLoggedIn, navigate, isStaticSuperAdmin, isRealSuperAdmin, isAdminRoute]);
+
+  const effectiveUser = isStaticSuperAdmin ? (superAdminPayload || { id: 1, is_super_admin: true, name: "Super Admin" }) : user;
+  const effectiveToken = isStaticSuperAdmin ? sessionStorage.getItem("super_admin_session") : token;
 
   return {
     isAuthenticated: !!(
-      user &&
-      token &&
-      userLoggedIn &&
-      !isTokenExpired(token)
+      (user && token && userLoggedIn && !isTokenExpired(token)) ||
+      isStaticSuperAdmin
     ),
-    user,
-    token,
+    user: effectiveUser as any,
+    token: effectiveToken,
   };
 };
 

@@ -1,8 +1,7 @@
 import React, { useState, useEffect, useCallback, useRef, useMemo } from "react";
 import { showSuccessAlert, showErrorAlert, showInfoAlert } from "@/utils/swalAlert";
 import { PageBreadcrumb } from "@/components";
-import { useAuthStore } from "@/store";
-import { useSearchParams } from "react-router-dom";
+import { useAuthStore, useOrganizationStore } from "@/store";
 import useRoleStore from "@/store/roleStore";
 import { useVolunteerAttendanceStore } from "@/store/volunteerAttendanceStore";
 import { CheckCircle, Clock, MinusCircle, Banknote, Wallet, Users } from "lucide-react";
@@ -23,8 +22,6 @@ const fmtNum = (n?: number | null) =>
 
 const today = new Date();
 const CURRENT_MONTH = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}`;
-const previousMonthDate = new Date(today.getFullYear(), today.getMonth() - 1, 1);
-const PREVIOUS_MONTH = `${previousMonthDate.getFullYear()}-${String(previousMonthDate.getMonth() + 1).padStart(2, "0")}`;
 
 const monthLabel = (m: string) => {
   if (!m) return "";
@@ -72,8 +69,10 @@ const PayrollTable: React.FC<{
   onToggleAll: (ids: number[]) => void;
   isAdmin: boolean;
 }> = ({ rows, onViewSlip, selected, onToggle, onToggleAll, isAdmin }) => {
-  const allIds = rows.filter(r => r.status === "pending").map(r => Number(r.user_id));
-  const allSelected = allIds.length > 0 && allIds.every(id => selected.has(id));
+  const eligibleIds = rows
+    .filter((r) => r.status === "pending" && Number(r.net_pay || 0) > 0)
+    .map((r) => Number(r.user_id));
+  const allSelected = eligibleIds.length > 0 && eligibleIds.every((id) => selected.has(id));
 
   return (
     <div className="relative overflow-x-auto rounded-lg">
@@ -84,13 +83,15 @@ const PayrollTable: React.FC<{
               <th className="px-4 py-3 text-left w-10">
                 <input
                   type="checkbox"
-                  className="rounded border-gray-300"
+                  className="rounded border-gray-300 disabled:opacity-40"
                   checked={allSelected}
-                  onChange={() => onToggleAll(allIds)}
+                  disabled={eligibleIds.length === 0}
+                  onChange={() => onToggleAll(eligibleIds)}
+                  title={eligibleIds.length === 0 ? "No eligible pending records with positive net pay" : "Select All Eligible"}
                 />
               </th>
             )}
-            {["Member", "Type", "Days Present", "OT Hrs", "Gross", "Deductions", "Net Pay", "Status", "Actions"].map(h => (
+            {["Member", "Type", "Days Present", "OT Hrs", "Gross", "Deductions", "Net Pay", "Status", "Actions"].map((h) => (
               <th key={h} className={`px-4 py-3 text-left whitespace-nowrap ${h === "Actions" ? "text-right" : ""}`}>{h}</th>
             ))}
           </tr>
@@ -103,56 +104,70 @@ const PayrollTable: React.FC<{
                 No payroll records found. Click "Calculate Salaries" to generate.
               </td>
             </tr>
-          ) : rows.map(r => (
-            <tr key={r.user_id} className="hover:bg-gray-50 dark:hover:bg-gray-800/50 transition-colors">
-              {isAdmin && (
+          ) : rows.map((r) => {
+            const isZeroPay = Number(r.net_pay || 0) <= 0;
+            const isPending = r.status === "pending";
+            return (
+              <tr key={r.user_id} className="hover:bg-gray-50 dark:hover:bg-gray-800/50 transition-colors">
+                {isAdmin && (
+                  <td className="px-4 py-3">
+                    {isPending ? (
+                      <input
+                        type="checkbox"
+                        className="rounded border-gray-300 disabled:opacity-40"
+                        checked={selected.has(Number(r.user_id))}
+                        disabled={isZeroPay}
+                        onChange={() => onToggle(Number(r.user_id))}
+                        title={isZeroPay ? "Cannot disburse member with ₹0 Net Pay" : "Select for disbursement"}
+                      />
+                    ) : (
+                      <span className="text-gray-300 dark:text-gray-600 text-xs">—</span>
+                    )}
+                  </td>
+                )}
                 <td className="px-4 py-3">
-                  {r.status === "pending" && (
-                    <input
-                      type="checkbox"
-                      className="rounded border-gray-300"
-                      checked={selected.has(Number(r.user_id))}
-                      onChange={() => onToggle(Number(r.user_id))}
-                    />
-                  )}
+                  <div className="font-semibold text-gray-800 dark:text-gray-200 text-sm">{r.user_name}</div>
+                  <div className="text-xs text-gray-400">{r.role_name}</div>
                 </td>
-              )}
-              <td className="px-4 py-3">
-                <div className="font-semibold text-gray-800 dark:text-gray-200 text-sm">{r.user_name}</div>
-                <div className="text-xs text-gray-400">{r.role_name}</div>
-              </td>
-              <td className="px-4 py-3">
-                <span className={`px-2 py-0.5 text-xs rounded-full font-medium capitalize ${r.user_type === "staff" ? "bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-400" :
-                  r.user_type === "volunteer" ? "bg-purple-100 text-purple-700 dark:bg-purple-900/40 dark:text-purple-400" :
+                <td className="px-4 py-3">
+                  <span className={`px-2 py-0.5 text-xs rounded-full font-medium capitalize ${
+                    r.user_type === "staff" ? "bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-400" :
+                    r.user_type === "volunteer" ? "bg-purple-100 text-purple-700 dark:bg-purple-900/40 dark:text-purple-400" :
                     "bg-orange-100 text-orange-700 dark:bg-orange-900/40 dark:text-orange-400"
                   }`}>
-                  {r.user_type === "daily_wage" ? "Daily Wage" : r.user_type === "volunteer" ? "Volunteer" : "Staff"}
-                </span>
-              </td>
-              <td className="px-4 py-3 text-gray-700 dark:text-gray-300">
-                <div className="text-sm font-medium">{r.present_days}/{r.working_days}</div>
-                <div className="text-xs text-gray-400">{r.absent_days}A · {r.leave_days}L · {r.late_days}Late</div>
-              </td>
-              <td className="px-4 py-3 text-center">
-                {Number(r.overtime_hours) > 0 ? (
-                  <span className="text-xs font-semibold text-orange-600 dark:text-orange-400">+{Number(r.overtime_hours).toFixed(2)}h</span>
-                ) : <span className="text-gray-400">—</span>}
-              </td>
-              <td className="px-4 py-3 font-medium text-gray-800 dark:text-gray-200">{fmt(r.gross_salary)}</td>
-              <td className="px-4 py-3 text-rose-600 dark:text-rose-400 font-medium">-{fmt(r.total_deductions)}</td>
-              <td className="px-4 py-3 font-bold text-emerald-700 dark:text-emerald-400">{fmt(r.net_pay)}</td>
-              <td className="px-4 py-3"><StatusBadge status={r.status} /></td>
-              <td className="px-4 py-3 text-right">
-                <button
-                  onClick={() => onViewSlip(r)}
-                  title="View Salary Slip"
-                  className="px-3 py-1.5 text-xs font-medium rounded-lg bg-blue-50 text-blue-700 hover:bg-blue-100 dark:bg-blue-900/30 dark:text-blue-400 dark:hover:bg-blue-900/50 transition-colors"
-                >
-                  <i className="mgc_file_line mr-1" />View Slip
-                </button>
-              </td>
-            </tr>
-          ))}
+                    {r.user_type === "daily_wage" ? "Daily Wage" : r.user_type === "volunteer" ? "Volunteer" : "Staff"}
+                  </span>
+                </td>
+                <td className="px-4 py-3 text-gray-700 dark:text-gray-300">
+                  <div className="text-sm font-medium">{r.present_days}/{r.working_days}</div>
+                  <div className="text-xs text-gray-400">{r.absent_days}A · {r.leave_days}L · {r.late_days}Late</div>
+                </td>
+                <td className="px-4 py-3 text-center">
+                  {Number(r.overtime_hours) > 0 ? (
+                    <span className="text-xs font-semibold text-orange-600 dark:text-orange-400">+{Number(r.overtime_hours).toFixed(2)}h</span>
+                  ) : <span className="text-gray-400">—</span>}
+                </td>
+                <td className="px-4 py-3 font-medium text-gray-800 dark:text-gray-200">{fmt(r.gross_salary)}</td>
+                <td className="px-4 py-3 text-rose-600 dark:text-rose-400 font-medium">-{fmt(r.total_deductions)}</td>
+                <td className="px-4 py-3">
+                  <span className={`font-bold ${isZeroPay ? "text-gray-400" : "text-emerald-700 dark:text-emerald-400"}`}>
+                    {fmt(r.net_pay)}
+                  </span>
+                  {isZeroPay && <span className="block text-[10px] text-rose-500 font-normal">₹0 payable</span>}
+                </td>
+                <td className="px-4 py-3"><StatusBadge status={r.status} /></td>
+                <td className="px-4 py-3 text-right">
+                  <button
+                    onClick={() => onViewSlip(r)}
+                    title="View Salary Slip"
+                    className="px-3 py-1.5 text-xs font-medium rounded-lg bg-blue-50 text-blue-700 hover:bg-blue-100 dark:bg-blue-900/30 dark:text-blue-400 dark:hover:bg-blue-900/50 transition-colors"
+                  >
+                    <i className="mgc_file_line mr-1" />View Slip
+                  </button>
+                </td>
+              </tr>
+            );
+          })}
         </tbody>
       </table>
     </div>
@@ -163,6 +178,21 @@ const PayrollTable: React.FC<{
 
 const SalarySlip: React.FC<{ record: VolunteerSalary; onClose: () => void; inline?: boolean }> = ({ record: r, onClose, inline }) => {
   const slipRef = useRef<HTMLDivElement>(null);
+  const { user } = useAuthStore();
+  const { organization, getOrganization } = useOrganizationStore();
+
+  useEffect(() => {
+    if (!organization) {
+      getOrganization();
+    }
+  }, [organization, getOrganization]);
+
+  const orgDisplayName = organization?.name || (user as any)?.organization_name || (user as any)?.org_name || "NGO Management System";
+  const orgRegNo = organization?.registration_no ? `Reg. No: ${organization.registration_no}` : "";
+  const orgAddress = organization?.address || "";
+  const orgEmail = organization?.email || "";
+  const orgPhone = organization?.phone || "";
+
   const grossComponentTotal =
     Number(r.basic_pay || 0) +
     Number(r.hra || 0) +
@@ -245,8 +275,14 @@ const SalarySlip: React.FC<{ record: VolunteerSalary; onClose: () => void; inlin
         {/* Header */}
         <div className="flex justify-between items-start mb-6 pb-4 border-b-2 border-sky-500">
           <div>
-            <h2 className="text-2xl font-bold text-sky-700 dark:text-sky-400">Green Valley NGO</h2>
-            <p className="text-sm text-gray-500 mt-1">Salary Slip — {monthLabel(r.salary_month)}</p>
+            <h2 className="text-2xl font-bold text-sky-700 dark:text-sky-400">{orgDisplayName}</h2>
+            {orgRegNo && <p className="text-xs text-gray-500 font-medium mt-0.5">{orgRegNo}</p>}
+            {(orgAddress || orgEmail || orgPhone) && (
+              <p className="text-xs text-gray-400 mt-0.5">
+                {[orgAddress, orgEmail, orgPhone].filter(Boolean).join(" · ")}
+              </p>
+            )}
+            <p className="text-sm text-gray-600 dark:text-gray-300 font-semibold mt-1.5">Salary Slip — {monthLabel(r.salary_month)}</p>
           </div>
           <div className="text-right">
             <StatusBadge status={r.status} />
@@ -387,6 +423,21 @@ const SalarySlip: React.FC<{ record: VolunteerSalary; onClose: () => void; inlin
             </div>
           </div>
         )}
+
+        {/* Legal Notes & Authorized Signatory */}
+        <div className="mt-8 pt-6 border-t border-gray-200 dark:border-gray-700 grid grid-cols-2 gap-8 text-xs text-gray-500">
+          <div>
+            <p className="font-semibold text-gray-700 dark:text-gray-300">Statutory & NGO Compliance Note:</p>
+            <p className="mt-1">
+              This is a verified, system-generated payslip. Deductions are calculated per NGO guidelines and statutory labor standards.
+            </p>
+          </div>
+          <div className="text-right flex flex-col items-end justify-end">
+            <div className="w-48 border-b border-gray-400 dark:border-gray-500 mb-1" />
+            <p className="font-bold text-gray-800 dark:text-gray-200">Authorized Signatory</p>
+            <p className="text-[11px] text-gray-400">Finance & Administration Dept.</p>
+          </div>
+        </div>
       </div>
     </div>
   );
@@ -399,6 +450,187 @@ const SalarySlip: React.FC<{ record: VolunteerSalary; onClose: () => void; inlin
     >
       <div className="min-h-full flex items-start justify-center p-4 py-8">
         {content}
+      </div>
+    </div>
+  );
+};
+
+// ─── Sub-tab: Disburse Confirmation Modal ─────────────────────────────────────
+
+const DisburseModal: React.FC<{
+  isOpen: boolean;
+  onClose: () => void;
+  onConfirm: () => Promise<void>;
+  selectedRecords: VolunteerSalary[];
+  ngoFundBalance: number | null;
+  paymentMode: string;
+  setPaymentMode: (m: string) => void;
+  paymentDate: string;
+  setPaymentDate: (d: string) => void;
+  processing: boolean;
+  salaryAssignments: any[];
+  salaryAssignableUsers: any[];
+}> = ({
+  isOpen,
+  onClose,
+  onConfirm,
+  selectedRecords,
+  ngoFundBalance,
+  paymentMode,
+  setPaymentMode,
+  paymentDate,
+  setPaymentDate,
+  processing,
+  salaryAssignments,
+  salaryAssignableUsers,
+}) => {
+  if (!isOpen) return null;
+
+  const totalPayout = selectedRecords.reduce((sum, r) => sum + (r.net_pay || 0), 0);
+  const staffRecords = selectedRecords.filter((r) => r.user_type === "staff");
+  const volunteerRecords = selectedRecords.filter((r) => r.user_type === "volunteer");
+  const dailyWageRecords = selectedRecords.filter((r) => r.user_type === "daily_wage");
+  const isInsufficient = ngoFundBalance !== null && ngoFundBalance < totalPayout;
+
+  const isBankMode = ["Bank Transfer", "NEFT", "RTGS"].includes(paymentMode);
+  const isUpiMode = paymentMode === "UPI";
+
+  const missingDetails = selectedRecords.filter((r) => {
+    const assignment = salaryAssignments.find((a) => Number(a.user_id) === Number(r.user_id));
+    const userOption = salaryAssignableUsers.find((u) => Number(u.user_id) === Number(r.user_id));
+    if (isBankMode) {
+      const bankAcc = assignment?.bank_account_number || (userOption as any)?.bank_account_number;
+      const ifsc = assignment?.ifsc_code || (userOption as any)?.ifsc_code;
+      return !bankAcc || !ifsc;
+    }
+    if (isUpiMode) {
+      const upi = assignment?.upi_id || (userOption as any)?.upi_id;
+      return !upi;
+    }
+    return false;
+  });
+
+  return (
+    <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
+      <div className="bg-white dark:bg-gray-900 rounded-2xl shadow-2xl w-full max-w-2xl overflow-hidden border border-gray-200 dark:border-gray-700">
+        <div className="flex items-center justify-between px-6 py-4 border-b border-gray-200 dark:border-gray-700 bg-gray-50/50 dark:bg-gray-800/50">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-full bg-emerald-100 dark:bg-emerald-900/40 text-emerald-600 flex items-center justify-center font-bold">
+              <i className="mgc_send_line text-xl" />
+            </div>
+            <div>
+              <h4 className="text-base font-bold text-gray-900 dark:text-gray-100">Confirm Salary Disbursement</h4>
+              <p className="text-xs text-gray-500">Review payout summary and authorize disbursements</p>
+            </div>
+          </div>
+          <button onClick={onClose} disabled={processing} className="text-gray-400 hover:text-gray-600 dark:hover:text-gray-200">
+            <i className="mgc_close_line text-xl" />
+          </button>
+        </div>
+
+        <div className="p-6 space-y-5">
+          {/* Summary Cards */}
+          <div className="grid grid-cols-3 gap-3">
+            <div className="bg-emerald-50 dark:bg-emerald-900/20 border border-emerald-200 dark:border-emerald-800/50 rounded-xl p-3.5 text-center">
+              <p className="text-xs text-emerald-700 dark:text-emerald-400 uppercase font-semibold">Total Payout</p>
+              <p className="text-xl font-extrabold text-emerald-700 dark:text-emerald-300 mt-1">{fmt(totalPayout)}</p>
+            </div>
+            <div className="bg-sky-50 dark:bg-sky-900/20 border border-sky-200 dark:border-sky-800/50 rounded-xl p-3.5 text-center">
+              <p className="text-xs text-sky-700 dark:text-sky-400 uppercase font-semibold">Recipients</p>
+              <p className="text-xl font-extrabold text-sky-700 dark:text-sky-300 mt-1">{selectedRecords.length} Members</p>
+            </div>
+            <div className={`border rounded-xl p-3.5 text-center ${
+              isInsufficient ? "bg-rose-50 border-rose-200 text-rose-700 dark:bg-rose-900/20" : "bg-purple-50 border-purple-200 text-purple-700 dark:bg-purple-900/20"
+            }`}>
+              <p className="text-xs uppercase font-semibold">NGO Fund Balance</p>
+              <p className="text-xl font-extrabold mt-1">{ngoFundBalance !== null ? fmt(ngoFundBalance) : "—"}</p>
+            </div>
+          </div>
+
+          {/* Breakdown Badges */}
+          <div className="flex flex-wrap gap-2 text-xs">
+            {staffRecords.length > 0 && (
+              <span className="px-3 py-1 rounded-lg bg-blue-100 dark:bg-blue-900/40 text-blue-800 dark:text-blue-300 font-medium">
+                Fixed Staff: {staffRecords.length} ({fmt(staffRecords.reduce((s, r) => s + (r.net_pay || 0), 0))})
+              </span>
+            )}
+            {volunteerRecords.length > 0 && (
+              <span className="px-3 py-1 rounded-lg bg-purple-100 dark:bg-purple-900/40 text-purple-800 dark:text-purple-300 font-medium">
+                Volunteers: {volunteerRecords.length} ({fmt(volunteerRecords.reduce((s, r) => s + (r.net_pay || 0), 0))})
+              </span>
+            )}
+            {dailyWageRecords.length > 0 && (
+              <span className="px-3 py-1 rounded-lg bg-orange-100 dark:bg-orange-900/40 text-orange-800 dark:text-orange-300 font-medium">
+                Daily Wage: {dailyWageRecords.length} ({fmt(dailyWageRecords.reduce((s, r) => s + (r.net_pay || 0), 0))})
+              </span>
+            )}
+          </div>
+
+          {/* Warnings */}
+          {isInsufficient && (
+            <div className="bg-rose-50 dark:bg-rose-900/20 border border-rose-200 dark:border-rose-800 p-3.5 rounded-xl text-xs text-rose-800 dark:text-rose-300 flex items-start gap-2.5">
+              <i className="mgc_warning_line text-base text-rose-600 flex-shrink-0 mt-0.5" />
+              <div>
+                <strong>Insufficient NGO Funds!</strong> Payout amount of {fmt(totalPayout)} exceeds available balance of {fmt(ngoFundBalance)}. Please reduce selection or top up organization funds.
+              </div>
+            </div>
+          )}
+
+          {missingDetails.length > 0 && (
+            <div className="bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 p-3.5 rounded-xl text-xs text-amber-800 dark:text-amber-300 flex items-start gap-2.5">
+              <i className="mgc_warning_line text-base text-amber-600 flex-shrink-0 mt-0.5" />
+              <div>
+                <strong>Missing Payment Details:</strong> The following member(s) do not have {isBankMode ? "Bank Account / IFSC" : "UPI ID"} configured:
+                <p className="mt-1 font-semibold">{missingDetails.map((m) => m.user_name).join(", ")}</p>
+                <p className="mt-1 text-[11px] text-amber-700 dark:text-amber-400">Please update their Salary Assignment or switch payment mode to Cash/Cheque.</p>
+              </div>
+            </div>
+          )}
+
+          {/* Controls */}
+          <div className="grid grid-cols-2 gap-4 pt-2">
+            <div>
+              <label className="text-xs font-semibold text-gray-700 dark:text-gray-300 block mb-1">Payment Mode *</label>
+              <select
+                value={paymentMode}
+                onChange={(e) => setPaymentMode(e.target.value)}
+                className="form-select w-full text-sm"
+              >
+                {["Bank Transfer", "Cash", "Cheque", "UPI", "NEFT", "RTGS"].map((m) => (
+                  <option key={m} value={m}>{m}</option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="text-xs font-semibold text-gray-700 dark:text-gray-300 block mb-1">Disbursement Date *</label>
+              <input
+                type="date"
+                value={paymentDate}
+                max={new Date().toISOString().slice(0, 10)}
+                onChange={(e) => setPaymentDate(e.target.value)}
+                className="form-input w-full text-sm"
+              />
+            </div>
+          </div>
+        </div>
+
+        <div className="flex items-center justify-end gap-3 px-6 py-4 border-t border-gray-200 dark:border-gray-700 bg-gray-50/50 dark:bg-gray-800/50">
+          <button
+            onClick={onClose}
+            disabled={processing}
+            className="px-4 py-2 text-sm font-medium rounded-lg border border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors"
+          >
+            Cancel
+          </button>
+          <button
+            onClick={onConfirm}
+            disabled={processing || isInsufficient || (missingDetails.length > 0 && (isBankMode || isUpiMode))}
+            className="px-5 py-2 text-sm font-semibold rounded-lg bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors flex items-center gap-2 shadow-sm"
+          >
+            {processing ? <i className="mgc_loading_4_line animate-spin" /> : <i className="mgc_check_line" />}
+            Authorize & Disburse ({selectedRecords.length})
+          </button>
+        </div>
       </div>
     </div>
   );
@@ -521,7 +753,6 @@ const SettingsSection: React.FC<{
 type SalarySubTab = "payroll" | "paid" | "process" | "slip" | "history" | "overtime" | "assignments" | "settings";
 
 const VolunteerSalaryApp: React.FC = () => {
-  const [searchParams] = useSearchParams();
   const { user } = useAuthStore();
   const { roles, fetchRoles } = useRoleStore();
 
@@ -541,6 +772,7 @@ const VolunteerSalaryApp: React.FC = () => {
     monthlyPayroll,
     salaryHistory,
     overtimeRecords,
+    salaryAssignableUsers,
     fetchSalarySettings,
     saveSalarySettings,
     fetchMonthlyPayroll,
@@ -550,11 +782,12 @@ const VolunteerSalaryApp: React.FC = () => {
     fetchOvertime,
     ngoFundBalance,
     fetchNgoFundBalance,
+    fetchSalaryAssignableUsers,
   } = useVolunteerAttendanceStore();
 
   const [subTab, setSubTab] = useState<SalarySubTab>("payroll");
-  const [selectedMonth, setSelectedMonth] = useState(PREVIOUS_MONTH);
-  const [typeFilter, setTypeFilter] = useState("volunteer");
+  const [selectedMonth, setSelectedMonth] = useState(CURRENT_MONTH);
+  const [typeFilter, setTypeFilter] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
@@ -565,25 +798,14 @@ const VolunteerSalaryApp: React.FC = () => {
   const [calculating, setCalculating] = useState(false);
   const [processing, setProcessing] = useState(false);
   const [slipUserId, setSlipUserId] = useState<number | "">("");
-  const hasPendingSalary = monthlyPayroll.some(
-    (salary) => salary.status?.toLowerCase() === "pending",
-  );
-  const hasCalculatedSalary = monthlyPayroll.length > 0;
-  const canCalculateSelectedMonth =
-    (selectedMonth === PREVIOUS_MONTH &&
-      (!hasCalculatedSalary || hasPendingSalary)) ||
-    (selectedMonth < PREVIOUS_MONTH && hasPendingSalary);
+  const [showDisburseModal, setShowDisburseModal] = useState(false);
+  const [disburseDate, setDisburseDate] = useState(new Date().toISOString().slice(0, 10));
 
   // Fetch on mount and month change
   useEffect(() => {
     fetchSalarySettings();
+    fetchSalaryAssignableUsers();
   }, []);
-
-  useEffect(() => {
-    if (isAdmin && searchParams.get("tab") === "assignments") {
-      setSubTab("assignments");
-    }
-  }, [isAdmin, searchParams]);
 
   useEffect(() => {
     fetchMonthlyPayroll({ month: selectedMonth });
@@ -605,6 +827,31 @@ const VolunteerSalaryApp: React.FC = () => {
       return true;
     });
   }, [monthlyPayroll, typeFilter, statusFilter, searchQuery]);
+
+  const memberOptions = useMemo(() => {
+    const map = new Map<number, { user_id: number; user_name: string; role_name: string }>();
+
+    salaryAssignableUsers.forEach((u: any) => {
+      map.set(Number(u.id), {
+        user_id: Number(u.id),
+        user_name: u.name,
+        role_name: u.role_name || "Member",
+      });
+    });
+
+    monthlyPayroll.forEach((r: any) => {
+      const uId = Number(r.user_id);
+      if (!map.has(uId)) {
+        map.set(uId, {
+          user_id: uId,
+          user_name: r.user_name,
+          role_name: r.role_name || "Member",
+        });
+      }
+    });
+
+    return Array.from(map.values()).sort((a, b) => a.user_name.localeCompare(b.user_name));
+  }, [salaryAssignableUsers, monthlyPayroll]);
 
   useEffect(() => {
     if (subTab === "history") fetchSalaryHistory(historySearch);
@@ -639,7 +886,17 @@ const VolunteerSalaryApp: React.FC = () => {
     };
   }, [filteredMonthlyPayroll]);
 
+  const selectedRecordsForDisburse = useMemo(() => {
+    return filteredMonthlyPayroll.filter(
+      r => selectedIds.has(Number(r.user_id)) && r.status === "pending" && Number(r.net_pay || 0) > 0
+    );
+  }, [filteredMonthlyPayroll, selectedIds]);
+
   const handleCalculate = async () => {
+    if (selectedMonth > CURRENT_MONTH) {
+      showErrorAlert("Invalid Month", "Cannot calculate salary for future months.");
+      return;
+    }
     setCalculating(true);
     try {
       const res = await calculateMonthlySalary(selectedMonth);
@@ -655,35 +912,49 @@ const VolunteerSalaryApp: React.FC = () => {
     }
   };
 
+  const handleOpenDisburseModal = () => {
+    if (selectedIds.size === 0) {
+      showErrorAlert("Selection Required", "Please select at least one pending member to disburse.");
+      return;
+    }
+    if (selectedMonth > CURRENT_MONTH) {
+      showErrorAlert("Invalid Month", "Cannot disburse salary for future months.");
+      return;
+    }
+    if (selectedRecordsForDisburse.length === 0) {
+      showErrorAlert("Invalid Selection", "Selected members have ₹0 payable salary or are already paid.");
+      return;
+    }
+    setShowDisburseModal(true);
+  };
+
   const handleProcess = async () => {
-    if (selectedIds.size === 0) return;
+    if (selectedRecordsForDisburse.length === 0) return;
     
-    // Check sufficient funds if balance is loaded
-    if (ngoFundBalance !== null) {
-      const totalNetPay = filteredMonthlyPayroll
-        .filter(r => selectedIds.has(Number(r.id)) || selectedIds.has(Number(r.user_id)))
-        .reduce((sum, r) => sum + (r.net_pay ?? 0), 0);
+    const validUserIds = selectedRecordsForDisburse.map(r => Number(r.user_id));
+    const totalNetPay = selectedRecordsForDisburse.reduce((sum, r) => sum + (r.net_pay ?? 0), 0);
         
-      if (ngoFundBalance < totalNetPay) {
-        showErrorAlert(
-          "Insufficient Funds",
-          `NGO balance is ₹${ngoFundBalance.toLocaleString('en-IN', { maximumFractionDigits: 2 })} but selected payout is ₹${totalNetPay.toLocaleString('en-IN', { maximumFractionDigits: 2 })}`
-        );
-        return;
-      }
+    if (ngoFundBalance !== null && ngoFundBalance < totalNetPay) {
+      showErrorAlert(
+        "Insufficient Funds",
+        `NGO balance is ₹${ngoFundBalance.toLocaleString('en-IN', { maximumFractionDigits: 2 })} but selected payout is ₹${totalNetPay.toLocaleString('en-IN', { maximumFractionDigits: 2 })}`
+      );
+      return;
     }
     
     setProcessing(true);
     try {
       await processSalaries({
         month: selectedMonth,
-        user_ids: Array.from(selectedIds),
+        user_ids: validUserIds,
         payment_mode: paymentMode,
-        payment_date: new Date().toISOString().slice(0, 10),
+        payment_date: disburseDate || new Date().toISOString().slice(0, 10),
       });
       setSelectedIds(new Set());
-      showSuccessAlert("Success!", "Salaries disbursed successfully.");
-      fetchNgoFundBalance(); // Refresh balance
+      setShowDisburseModal(false);
+      showSuccessAlert("Success!", `${validUserIds.length} salary records disbursed successfully.`);
+      fetchNgoFundBalance();
+      fetchMonthlyPayroll({ month: selectedMonth });
     } catch (err: any) {
       showErrorAlert("Disbursement Failed", err.response?.data?.message || err.message || "Failed to process salaries.");
     } finally {
@@ -709,36 +980,67 @@ const VolunteerSalaryApp: React.FC = () => {
     });
   }, []);
 
+  useEffect(() => {
+    if (!isAdmin) {
+      setSubTab("slip");
+      if (user?.id) {
+        setSlipUserId(Number(user.id));
+      }
+    }
+  }, [isAdmin, user?.id]);
+
   const filteredOt: OvertimeRecord[] = overtimeRecords.filter(r =>
     !otFilter || r.status === otFilter
   );
 
-  const subTabs: { id: SalarySubTab; label: string; icon: string }[] = [
-    { id: "payroll", label: "Monthly Payroll", icon: "mgc_wallet_line" },
-    { id: "paid", label: "Paid Salaries", icon: "mgc_check_circle_line" },
-    { id: "process", label: "Bulk Processing", icon: "mgc_send_line" },
-    { id: "slip", label: "Salary Slip", icon: "mgc_file_invoice_line" },
-    { id: "history", label: "Payment History", icon: "mgc_history_line" },
-    { id: "overtime", label: "Overtime Records", icon: "mgc_hourglass_line" },
-    ...(isAdmin ? [
+  const mySalaryRecord = useMemo(() => {
+    if (!user?.id) return null;
+    return monthlyPayroll.find(r => Number(r.user_id) === Number(user.id)) || null;
+  }, [monthlyPayroll, user?.id]);
+
+  const subTabs: { id: SalarySubTab; label: string; icon: string }[] = useMemo(() => {
+    if (!isAdmin) {
+      return [
+        { id: "slip" as SalarySubTab, label: "My Salary Slip", icon: "mgc_file_invoice_line" },
+        { id: "history" as SalarySubTab, label: "My Payment History", icon: "mgc_history_line" },
+        { id: "overtime" as SalarySubTab, label: "My Overtime", icon: "mgc_hourglass_line" },
+      ];
+    }
+    return [
+      { id: "payroll", label: "Monthly Payroll", icon: "mgc_wallet_line" },
+      { id: "paid", label: "Paid Salaries", icon: "mgc_check_circle_line" },
+      { id: "process", label: "Bulk Processing", icon: "mgc_send_line" },
+      { id: "slip", label: "Salary Slip", icon: "mgc_file_invoice_line" },
+      { id: "history", label: "Payment History", icon: "mgc_history_line" },
+      { id: "overtime", label: "Overtime Records", icon: "mgc_hourglass_line" },
       { id: "assignments" as SalarySubTab, label: "Salary Assignments", icon: "mgc_user_add_line" },
-      { id: "settings" as SalarySubTab, label: "Salary Settings", icon: "mgc_settings_4_line" }
-    ] : []),
-  ];
+      { id: "settings" as SalarySubTab, label: "Salary Settings", icon: "mgc_settings_4_line" },
+    ];
+  }, [isAdmin]);
 
   return (
     <>
       <PageBreadcrumb name="Salary Management" title="Salary Management" breadCrumbItems={["Apps", "Salary Management"]} />
       <div className="space-y-5">
         {/* ── KPI Cards ── */}
-        <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-5 gap-4">
-          <KpiCard label="Total Payroll" value={fmt(kpi.totalPayroll)} icon={<Wallet className="text-2xl text-sky-600" />} color="border-blue-500" />
-          <KpiCard label="Salaries Paid" value={fmt(kpi.totalPaid)} icon={<CheckCircle className="text-2xl text-emerald-600" />} color="border-emerald-500" />
-          <KpiCard label="Pending" value={`${kpi.totalPending} members`} icon={<Clock className="text-2xl text-amber-600" />} color="border-amber-500" />
-          <KpiCard label="Total Deductions" value={fmt(kpi.totalDeductions)} icon={<MinusCircle className="text-2xl text-rose-600" />} color="border-rose-500" />
-          <KpiCard label="Net Disbursed" value={fmt(kpi.netDisbursed)} icon={<Banknote className="text-2xl text-purple-600" />} color="border-purple-500" />
-          <KpiCard label="Volunteer Payroll" value={`${fmt(volunteerKPI.totalPayroll)} (${volunteerKPI.totalRecords})`} icon={<Users className="text-2xl text-indigo-600" />} color="border-indigo-500" />
-        </div>
+        {isAdmin ? (
+          <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-5 gap-4">
+            <KpiCard label="Total Payroll" value={fmt(kpi.totalPayroll)} icon={<Wallet className="text-2xl text-sky-600" />} color="border-blue-500" />
+            <KpiCard label="Salaries Paid" value={fmt(kpi.totalPaid)} icon={<CheckCircle className="text-2xl text-emerald-600" />} color="border-emerald-500" />
+            <KpiCard label="Pending" value={`${kpi.totalPending} members`} icon={<Clock className="text-2xl text-amber-600" />} color="border-amber-500" />
+            <KpiCard label="Total Deductions" value={fmt(kpi.totalDeductions)} icon={<MinusCircle className="text-2xl text-rose-600" />} color="border-rose-500" />
+            <KpiCard label="Net Disbursed" value={fmt(kpi.netDisbursed)} icon={<Banknote className="text-2xl text-purple-600" />} color="border-purple-500" />
+            <KpiCard label="Volunteer Payroll" value={`${fmt(volunteerKPI.totalPayroll)} (${volunteerKPI.totalRecords})`} icon={<Users className="text-2xl text-indigo-600" />} color="border-indigo-500" />
+          </div>
+        ) : (
+          <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-5 gap-4">
+            <KpiCard label="My Net Salary" value={fmt(mySalaryRecord?.net_pay)} icon={<Wallet className="text-2xl text-emerald-600" />} color="border-emerald-500" />
+            <KpiCard label="Gross Pay" value={fmt(mySalaryRecord?.gross_salary)} icon={<Banknote className="text-2xl text-blue-600" />} color="border-blue-500" />
+            <KpiCard label="Days Present" value={`${mySalaryRecord?.present_days ?? 0}/${mySalaryRecord?.working_days ?? 0} days`} icon={<CheckCircle className="text-2xl text-sky-600" />} color="border-sky-500" />
+            <KpiCard label="Overtime" value={`+${Number(mySalaryRecord?.overtime_hours ?? 0).toFixed(2)}h`} icon={<Clock className="text-2xl text-amber-600" />} color="border-amber-500" />
+            <KpiCard label="Total Deductions" value={`-${fmt(mySalaryRecord?.total_deductions)}`} icon={<MinusCircle className="text-2xl text-rose-600" />} color="border-rose-500" />
+          </div>
+        )}
 
         {/* ── Sub-tab bar ── */}
         <div className="card">
@@ -767,7 +1069,6 @@ const VolunteerSalaryApp: React.FC = () => {
                   className="form-input text-sm w-full"
                   value={selectedMonth}
                   onChange={e => setSelectedMonth(e.target.value)}
-                  max={PREVIOUS_MONTH}
                 />
                 <select className="form-select text-sm w-full" value={typeFilter} onChange={e => setTypeFilter(e.target.value)}>
                   <option value="">All Types</option>
@@ -784,19 +1085,15 @@ const VolunteerSalaryApp: React.FC = () => {
                 <div className="w-full relative group">
                   <button
                     onClick={handleCalculate}
-                    disabled={calculating || loading || !canCalculateSelectedMonth}
+                    disabled={calculating || loading}
                     className="px-4 py-2 text-sm font-semibold rounded-lg bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-60 transition-colors flex items-center justify-center gap-2 w-full h-[38px]"
                   >
                     {calculating ? <i className="mgc_loading_4_line animate-spin" /> : <i className="mgc_refresh_1_line" />}
                     Calculate Salaries
                   </button>
-                  {!canCalculateSelectedMonth && (
+                  {selectedMonth === CURRENT_MONTH && (
                     <div className="absolute top-full mt-2 w-max max-w-xs p-2 bg-gray-800 text-white text-xs rounded shadow-lg invisible opacity-0 group-hover:visible group-hover:opacity-100 transition-all z-50">
-                      {selectedMonth <= PREVIOUS_MONTH &&
-                      hasCalculatedSalary &&
-                      !hasPendingSalary
-                        ? `No pending salaries are available for ${monthLabel(selectedMonth)}.`
-                        : `Salary calculation is only available for ${monthLabel(PREVIOUS_MONTH)} or an earlier month with pending salaries.`}
+                      Current month is ongoing — this will generate a partial projection based on attendance so far.
                     </div>
                   )}
                 </div>
@@ -896,7 +1193,7 @@ const VolunteerSalaryApp: React.FC = () => {
                   ))}
                 </select>
                 <button
-                  onClick={handleProcess}
+                  onClick={handleOpenDisburseModal}
                   disabled={selectedIds.size === 0 || processing}
                   className="px-5 py-2 text-sm font-semibold rounded-lg bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-50 transition-colors flex items-center justify-center gap-2 w-full"
                 >
@@ -919,51 +1216,68 @@ const VolunteerSalaryApp: React.FC = () => {
           {/* ════════════════ SALARY SLIP SUB-TAB ════════════════ */}
           {subTab === "slip" && (
             <div className="p-5 space-y-5">
-              <div className="flex flex-wrap items-center gap-3">
-                <select
-                  className="form-select text-sm w-auto min-w-[250px]"
-                  value={slipUserId}
-                  onChange={e => setSlipUserId(e.target.value === "" ? "" : Number(e.target.value))}
-                >
-                  <option value="">Select Member...</option>
-                  {monthlyPayroll.length === 0
-                    ? <option disabled value="">No data — click "Load Data" to fetch</option>
-                    : monthlyPayroll.map(r => (
-                      <option key={r.user_id} value={r.user_id}>{r.user_name} — {r.role_name}</option>
-                    ))
-                  }
-                </select>
-                <input
-                  type="month"
-                  className="form-input text-sm w-auto"
-                  value={selectedMonth}
-                  onChange={e => setSelectedMonth(e.target.value)}
-                />
-                <button
-                  onClick={handleCalculate}
-                  disabled={calculating || loading}
-                  className="px-4 py-2 text-sm font-semibold rounded-lg bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-60 transition-colors flex items-center gap-2"
-                >
-                  {calculating ? <i className="mgc_loading_4_line animate-spin" /> : <i className="mgc_refresh_1_line" />}
-                  Load Data
-                </button>
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center gap-3">
+                  {isAdmin ? (
+                    <select
+                      className="form-select text-sm w-auto min-w-[250px]"
+                      value={slipUserId}
+                      onChange={e => setSlipUserId(e.target.value === "" ? "" : Number(e.target.value))}
+                    >
+                      <option value="">Select Member...</option>
+                      {memberOptions.length === 0 ? (
+                        <option disabled value="">No members found</option>
+                      ) : (
+                        memberOptions.map(r => (
+                          <option key={r.user_id} value={r.user_id}>{r.user_name} — {r.role_name}</option>
+                        ))
+                      )}
+                    </select>
+                  ) : (
+                    <div className="text-sm font-semibold text-gray-700 dark:text-gray-300">
+                      Salary Slip for: <span className="text-blue-600 dark:text-blue-400 font-bold">{user?.name || "My Account"}</span>
+                    </div>
+                  )}
+                  <input
+                    type="month"
+                    className="form-input text-sm w-auto"
+                    value={selectedMonth}
+                    onChange={e => setSelectedMonth(e.target.value)}
+                  />
+                  {isAdmin && (
+                    <button
+                      onClick={handleCalculate}
+                      disabled={calculating || loading}
+                      className="px-4 py-2 text-sm font-semibold rounded-lg bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-60 transition-colors flex items-center gap-2"
+                    >
+                      {calculating ? <i className="mgc_loading_4_line animate-spin" /> : <i className="mgc_refresh_1_line" />}
+                      Calculate / Refresh
+                    </button>
+                  )}
+                </div>
               </div>
 
-              {slipUserId ? (
-                monthlyPayroll.find(r => Number(r.user_id) === Number(slipUserId)) ? (
-                  <div className="max-w-3xl mx-auto">
-                    <SalarySlip
-                      record={monthlyPayroll.find(r => Number(r.user_id) === Number(slipUserId))!}
-                      onClose={() => { }}
-                      inline
-                    />
-                  </div>
-                ) : (
-                  <div className="py-16 text-center text-gray-400">
-                    <i className="mgc_close_circle_line text-5xl block mb-3 opacity-30" />
-                    Selected member does not have payroll data for this month.
-                  </div>
-                )
+              {(isAdmin ? slipUserId : user?.id) ? (
+                (() => {
+                  const targetId = isAdmin ? Number(slipUserId) : Number(user?.id);
+                  const record = monthlyPayroll.find(r => Number(r.user_id) === targetId);
+                  return record ? (
+                    <div className="max-w-3xl mx-auto">
+                      <SalarySlip
+                        record={record}
+                        onClose={() => { }}
+                        inline
+                      />
+                    </div>
+                  ) : (
+                    <div className="py-16 text-center text-gray-400">
+                      <i className="mgc_file_invoice_line text-5xl block mb-3 opacity-30" />
+                      {isAdmin
+                        ? "Selected member does not have payroll data calculated for this month."
+                        : "No salary slip has been generated for you for this month yet."}
+                    </div>
+                  );
+                })()
               ) : (
                 <div className="py-16 text-center text-gray-400">
                   <i className="mgc_file_invoice_line text-5xl block mb-3 opacity-30" />
@@ -1088,11 +1402,7 @@ const VolunteerSalaryApp: React.FC = () => {
           )}
 
           {/* ════════════════ USER ALLOWANCES SUB-TAB ════════════════ */}
-          {subTab === "assignments" && isAdmin && (
-            <SalaryAssignmentsTab
-              initialUserId={Number(searchParams.get("userId")) || undefined}
-            />
-          )}
+          {subTab === "assignments" && isAdmin && <SalaryAssignmentsTab />}
 
           {/* ════════════════ SETTINGS SUB-TAB ════════════════ */}
           {subTab === "settings" && isAdmin && (
@@ -1115,6 +1425,22 @@ const VolunteerSalaryApp: React.FC = () => {
 
         {/* ── Salary Slip Modal ── */}
         {viewSlip && <SalarySlip record={viewSlip} onClose={() => setViewSlip(null)} />}
+
+        {/* ── Disburse Confirmation Modal ── */}
+        <DisburseModal
+          isOpen={showDisburseModal}
+          onClose={() => setShowDisburseModal(false)}
+          onConfirm={handleProcess}
+          selectedRecords={selectedRecordsForDisburse}
+          ngoFundBalance={ngoFundBalance}
+          paymentMode={paymentMode}
+          setPaymentMode={setPaymentMode}
+          paymentDate={disburseDate}
+          setPaymentDate={setDisburseDate}
+          processing={processing}
+          salaryAssignments={[]}
+          salaryAssignableUsers={salaryAssignableUsers}
+        />
       </div>
     </>
   );

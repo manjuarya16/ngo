@@ -30,6 +30,7 @@ export interface AuthState {
   setToken: (token: string | null) => void;
   reset: () => void;
   initializeAuth: () => void;
+  setImpersonatedSession: (payload: any) => void;
 }
 
 export interface loginData {

@@ -3,7 +3,7 @@ import { useEffect } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { useRoleStore } from "@/store";
 
-const RoleView = () => {
+const RoleView: React.FC<{ isSuperAdminMode?: boolean }> = ({ isSuperAdminMode = false }) => {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const { fetchRoleById, selectedRole, setSelectedRole } = useRoleStore();
@@ -35,7 +35,7 @@ const RoleView = () => {
       <PageBreadcrumb
         name="View Role"
         title="View Role"
-        breadCrumbItems={["Konrix", "View Role"]}
+        breadCrumbItems={isSuperAdminMode ? ["Super Admin", "Roles", "View Role"] : ["Management", "Roles", "View Role"]}
       />
 
       <div className="card p-6">
@@ -47,11 +47,14 @@ const RoleView = () => {
         </div>
         <div className="grid md:grid-cols-2 gap-6">
           <Field label="Role Name" value={role?.name} />
+          <Field label="Role ID" value={role?.id ? `ROLE-${String(role.id).padStart(3, "0")}` : "—"} />
+          <Field label="Branch Type" value={role?.branch_type} />
+          <Field label="Description" value={role?.description} />
         </div>
 
         <div className="flex justify-start gap-3 mt-6">
           <button
-            onClick={() => navigate("/management/roles")}
+            onClick={() => navigate(isSuperAdminMode ? "/admin/roles" : "/management/roles")}
             className="inline-flex items-center rounded-md bg-slate-200 dark:bg-slate-700 px-4 py-2 text-sm font-medium text-gray-800 dark:text-gray-200 hover:bg-slate-300"
           >
             Back

@@ -1,14 +1,15 @@
 import React, { useEffect, useMemo, useState } from "react";
+import { Link } from "react-router-dom";
 
 import { PageBreadcrumb } from "@/components";
-import { MENU_ITEMS } from "@/constants/menu";
+import { getMenuItems } from "@/helpers/menu";
 import { ModuleAccess } from "@/interface/accessManagementInterface";
 import useAccessManagementStore from "@/store/accessManagementStore";
 import { useAuthStore } from "@/store";
 import useRoleStore from "@/store/roleStore";
 
 const flattenMenuItems = (
-  items: typeof MENU_ITEMS,
+  items: any[],
 ): { module_key: string; module_name: string }[] => {
   const result: { module_key: string; module_name: string }[] = [];
   for (const item of items) {
@@ -32,10 +33,10 @@ const flattenMenuItems = (
   });
 };
 
-const moduleItems = flattenMenuItems(MENU_ITEMS);
+// Removed static moduleItems - will calculate dynamically
 
-const createDefaultAccess = (roleId: number, allTrue = false): ModuleAccess[] =>
-  moduleItems.map((item) => ({
+const createDefaultAccess = (roleId: number, modules: any[], allTrue = false): ModuleAccess[] =>
+  modules.map((item) => ({
     role_id: roleId,
     module_key: item.module_key,
     module_name: item.module_name,
@@ -48,12 +49,13 @@ const createDefaultAccess = (roleId: number, allTrue = false): ModuleAccess[] =>
 const mergeAccess = (
   roleId: number,
   savedAccess: ModuleAccess[],
+  modules: any[],
   isSelectedRoleAdmin = false,
 ) => {
   const savedByModule = new Map(
     savedAccess.map((item) => [item.module_key, item]),
   );
-  return createDefaultAccess(roleId, false).map((item) => {
+  return createDefaultAccess(roleId, modules, isSelectedRoleAdmin).map((item) => {
     const saved = savedByModule.get(item.module_key);
     if (saved) return { ...item, ...saved, role_id: roleId };
     return item;
@@ -114,7 +116,7 @@ const avatarPalette = [
   "bg-rose-500",
 ];
 
-const AccessManagement: React.FC = () => {
+const AccessManagement: React.FC<{ isSuperAdminMode?: boolean }> = ({ isSuperAdminMode = false }) => {
   const { user } = useAuthStore();
   const { roles, fetchRoles } = useRoleStore();
   const { access, loading, saving, fetchRoleAccess, saveRoleAccess } =
@@ -123,37 +125,42 @@ const AccessManagement: React.FC = () => {
   const [draftAccess, setDraftAccess] = useState<ModuleAccess[]>([]);
 
   useEffect(() => {
-    const { roles: cachedRoles } = useRoleStore.getState();
-    const userRoleId = user?.role_id ? Number(user.role_id) : null;
-
-    const resolveAndFetch = (loadedRoles: typeof roles) => {
-      if (!selectedRoleId) {
-        const matched =
-          userRoleId && loadedRoles.find((r) => Number(r.id) === userRoleId);
-        const defaultId = matched ? userRoleId! : Number(loadedRoles[0]?.id);
-        if (defaultId) {
-          setSelectedRoleId(defaultId);
-          fetchRoleAccess(defaultId);
-        }
-      }
-    };
-
-    if (cachedRoles.length > 0) {
-      resolveAndFetch(cachedRoles);
-    } else {
-      fetchRoles().then(() => {
-        resolveAndFetch(useRoleStore.getState().roles);
+    fetchRoles(true, isSuperAdminMode).then(() => {
+      const loadedRoles = useRoleStore.getState().roles;
+      const filtered = loadedRoles.filter((role) => {
+        if (isSuperAdminMode) return true;
+        // Include all roles belonging to this tenant/context
+        return true;
       });
-    }
+      if (filtered.length > 0) {
+        setSelectedRoleId((prev) => {
+          const isValid = prev && filtered.some((r) => Number(r.id) === Number(prev));
+          const targetId = isValid ? prev : Number(filtered[0].id);
+          fetchRoleAccess(targetId, true);
+          return targetId;
+        });
+      } else {
+        setSelectedRoleId(null);
+        setDraftAccess([]);
+      }
+    });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [isSuperAdminMode]);
+
+  const selectableRoles = useMemo(() => {
+    return roles.filter((role) => {
+      if (isSuperAdminMode) return true;
+      return true;
+    });
+  }, [roles, isSuperAdminMode]);
 
   const isAdmin = useMemo(() => {
+    if (isSuperAdminMode) return true; // Super Admins always have access to this page
     if (!user?.role_id) return false;
     if (Number(user.role_id) === 1) return true;
     const userRole = roles.find((r) => Number(r.id) === Number(user.role_id));
     return userRole?.name?.toLowerCase().includes("admin") ?? false;
-  }, [roles, user?.role_id]);
+  }, [roles, user?.role_id, isSuperAdminMode]);
 
   const isSelectedRoleAdmin = useMemo(() => {
     if (!selectedRoleId) return false;
@@ -162,11 +169,16 @@ const AccessManagement: React.FC = () => {
     return role?.name?.toLowerCase().includes("admin") ?? false;
   }, [roles, selectedRoleId]);
 
+  const activeModuleItems = useMemo(() => {
+    // Generate menu items based on environment, then flatten
+    return flattenMenuItems(getMenuItems());
+  }, []);
+
   useEffect(() => {
     if (selectedRoleId) {
-      setDraftAccess(mergeAccess(selectedRoleId, access, isSelectedRoleAdmin));
+      setDraftAccess(mergeAccess(selectedRoleId, access, activeModuleItems, isSelectedRoleAdmin));
     }
-  }, [access, selectedRoleId, isSelectedRoleAdmin]);
+  }, [access, selectedRoleId, isSelectedRoleAdmin, activeModuleItems]);
 
   const toggleAccess = (
     moduleKey: string,
@@ -208,7 +220,7 @@ const AccessManagement: React.FC = () => {
 
   // ── Stats ──────────────────────────────────────────────────────────────────
   const stats = useMemo(() => {
-    const total = draftAccess.length;
+    const total = draftAccess.length > 0 ? draftAccess.length : activeModuleItems.length;
     const anyAccess = draftAccess.filter((m) =>
       ACTIONS_WITH_COLOR.some((a) => m[a.key]),
     ).length;
@@ -216,7 +228,7 @@ const AccessManagement: React.FC = () => {
       ACTIONS_WITH_COLOR.every((a) => m[a.key]),
     ).length;
     return { total, anyAccess, fullAccess };
-  }, [draftAccess]);
+  }, [draftAccess, activeModuleItems]);
 
   // ── Admin guard ────────────────────────────────────────────────────────────
   if (roles.length > 0 && !isAdmin && user?.role_id) {
@@ -287,25 +299,27 @@ const AccessManagement: React.FC = () => {
               </span>
               <select
                 id="role-select"
-                className="form-select min-w-[220px] border-gray-300 dark:border-slate-600 rounded-lg text-sm focus:ring-indigo-500 focus:border-indigo-500"
+                className="form-select min-w-[220px] border-gray-300 dark:border-slate-600 rounded-lg text-sm focus:ring-indigo-500 focus:border-indigo-500 disabled:opacity-60 disabled:bg-gray-100 dark:disabled:bg-slate-700"
                 value={selectedRoleId ?? ""}
+                disabled={selectableRoles.length === 0}
                 onChange={(e) => {
                   const id = Number(e.target.value);
+                  if (!id) return;
                   setSelectedRoleId(id);
-                  fetchRoleAccess(id);
+                  fetchRoleAccess(id, true);
                 }}
               >
-                {roles
-                  .filter(
-                    (role) =>
-                      !role.name?.toLowerCase().includes("admin") &&
-                      Number(role.id) !== 1,
-                  )
-                  .map((role) => (
+                {selectableRoles.length === 0 ? (
+                  <option value="" disabled>
+                    No custom roles available
+                  </option>
+                ) : (
+                  selectableRoles.map((role) => (
                     <option key={role.id} value={role.id}>
                       {role.name}
                     </option>
-                  ))}
+                  ))
+                )}
               </select>
             </div>
 
@@ -416,6 +430,29 @@ const AccessManagement: React.FC = () => {
                         />
                       </svg>
                       <span className="text-sm">Loading access settings…</span>
+                    </div>
+                  </td>
+                </tr>
+              ) : selectableRoles.length === 0 ? (
+                <tr>
+                  <td colSpan={6} className="py-16 text-center">
+                    <div className="flex flex-col items-center justify-center max-w-md mx-auto px-4">
+                      <div className="w-16 h-16 rounded-2xl bg-indigo-50 dark:bg-indigo-900/30 flex items-center justify-center text-indigo-600 dark:text-indigo-400 mb-4 shadow-sm">
+                        <i className="mgc_user_setting_line text-3xl"></i>
+                      </div>
+                      <h3 className="text-base font-semibold text-gray-800 dark:text-gray-200 mb-1">
+                        No Custom Roles Available
+                      </h3>
+                      <p className="text-sm text-gray-500 dark:text-gray-400 text-center mb-6">
+                        The root <strong>Admin</strong> role already has full access to all system modules by default. To configure role-based permissions, please create roles in Role Management first.
+                      </p>
+                      <Link
+                        to={isSuperAdminMode ? "/super-admin/roles" : "/management/roles"}
+                        className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-medium transition-colors shadow-sm"
+                      >
+                        <i className="mgc_add_circle_line text-base"></i>
+                        Go to Role Management
+                      </Link>
                     </div>
                   </td>
                 </tr>

@@ -39,6 +39,8 @@ export interface Donation {
   tax_exemption_ref?: string;
   notes?: string;
   anonymous_donor?: string;
+  donation_id?: number | string;
+  status?: string;
 
   /* ── Nested JSON tabs ── */
   donor_profile?: {

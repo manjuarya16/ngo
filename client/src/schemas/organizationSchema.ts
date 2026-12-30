@@ -99,10 +99,8 @@ const orgEditSchema = z.object({
     return String(value);
   }, z.string().optional()),
   logo: z.string().optional().or(z.literal("")),
-  address_type: z
-    .enum(["home", "office", "work", "other"])
-    .optional()
-    .or(z.literal("")),
+  country: z.string().optional().or(z.literal("")),
+  address_type: z.enum(["home", "office"]).optional().or(z.literal("")),
   updated_by: z.number().int().positive().optional(),
   primary_branch_id: z.coerce.number().nullable().optional(),
 

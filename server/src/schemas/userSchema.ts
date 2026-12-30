@@ -16,7 +16,8 @@ export const createUserSchema = z.object({
 
   password_hash: z
     .string({ error: "Password is required" })
-    .min(6, "Password must be at least 6 characters"),
+    .min(6, "Password must be at least 6 characters")
+    .max(100, "Password must not exceed 100 characters"),
 
   phone: z
     .string({ error: "Phone number is required" })
@@ -120,9 +121,10 @@ export const updateUserSchema = z.object({
     .positive("User ID must be a positive number"),
 
   name: z
-    .string({ error: "Name is required" })
+    .string()
     .min(2, "Name must be at least 2 characters")
-    .max(100, "Name must not exceed 100 characters"),
+    .max(100, "Name must not exceed 100 characters")
+    .optional(),
 
   email: z
     .string()
@@ -224,7 +226,10 @@ export const loginSchema = z.object({
   password: z
     .string({ error: "Password is required" })
     .trim()
-    .min(6, "Password must be at least 6 characters"),
+    .min(6, "Password must be at least 6 characters")
+    .max(50, "Password must not exceed 50 characters"),
+
+  slug: z.string().optional().nullable(),
 });
 
 /**
@@ -248,7 +253,8 @@ export const resetPasswordSchema = z.object({
 
   new_password: z
     .string({ error: "New password is required" })
-    .min(6, "Password must be at least 6 characters"),
+    .min(6, "Password must be at least 6 characters")
+    .max(50, "Password must not exceed 50 characters"),
 });
 
 /**

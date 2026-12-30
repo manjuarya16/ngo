@@ -122,7 +122,7 @@ const FamilyDetailsTab: React.FC<FamilyDetailsTabProps> = ({
   return (
     <div className="space-y-6">
       {/* Add/Edit Form */}
-      <div className="bg-slate-50 p-6 rounded-lg border border-slate-200">
+      <div className="bg-white dark:bg-gray-800 p-6 rounded-lg border border-gray-200 dark:border-gray-700">
         <h3 className="font-semibold mb-4">
           {editingIndex !== null ? "Edit Family Member" : "Add Family Member"}
         </h3>

@@ -9,6 +9,7 @@ import type {
 } from "@src/interfaces/donationmasterInterface";
 
 import HttpStatusCodes from "@src/common/constants/HttpStatusCodes";
+import { getActiveOrganizationId } from "@src/common/util/tenantHelper";
 
 const logger = pino();
 
@@ -24,12 +25,15 @@ const getDonationTypeDetails = async (
   let connection: PoolClient | undefined;
   try {
     connection = await pool.connect();
+    const orgId = getActiveOrganizationId(req);
     const result = await connection.query(
-      "SELECT * FROM public.get_all_donation_master()",
+      `SELECT * FROM public.fn_get_all_donation_master($1)`,
+      [orgId],
     );
+    const rows = result.rows;
     res
       .status(HttpStatusCodes.OK)
-      .json({ success: true, data: result.rows.map(normalizeRow) });
+      .json({ success: true, data: rows.map(normalizeRow) });
   } catch (error: unknown) {
     logger.error({ error }, "Error fetching donation types");
     res
@@ -47,8 +51,8 @@ const addDonationType = async (req: Request, res: Response): Promise<void> => {
     const { parent_id, donation_name, type_name, description, status } =
       req.body;
     const nameToInsert = donation_name || type_name;
-    await connection.query(
-      "SELECT public.add_donation_master($1, $2, $3, $4)",
+    const insertResult = await connection.query(
+      "SELECT public.add_donation_master($1, $2, $3, $4) AS id",
       [
         parent_id,
         nameToInsert,
@@ -56,6 +60,14 @@ const addDonationType = async (req: Request, res: Response): Promise<void> => {
         (status || "A").toString().toUpperCase(),
       ],
     );
+    const orgId = getActiveOrganizationId(req);
+    const newId = insertResult.rows[0]?.id || insertResult.rows[0]?.add_donation_master;
+    if (newId && orgId !== null) {
+      await connection.query(
+        "SELECT public.fn_assign_organization('donation_master', $1::bigint, $2::bigint)",
+        [newId, orgId],
+      );
+    }
     res
       .status(HttpStatusCodes.OK)
       .json({ success: true, message: "Donation type added successfully" });
@@ -86,6 +98,7 @@ const addCategoryType = async (req: Request, res: Response): Promise<void> => {
       status,
     } = req.body as AddCategoryTypeBody;
 
+    const orgId = getActiveOrganizationId(req);
     const normalizedStatus = (status || "A").toString().toUpperCase();
     let parentId = category_id ? Number(category_id) : null;
 
@@ -99,7 +112,14 @@ const addCategoryType = async (req: Request, res: Response): Promise<void> => {
         "SELECT public.add_donation_master($1, $2, $3, $4) AS id",
         [parentIdValue, donationName, descriptionValue, statusValue],
       );
-      return insertResult.rows[0]?.id as number | null;
+      const newId = insertResult.rows[0]?.id || insertResult.rows[0]?.add_donation_master;
+      if (newId && orgId !== null) {
+        await connection!.query(
+          "SELECT public.fn_assign_organization('donation_master', $1::bigint, $2::bigint)",
+          [newId, orgId],
+        );
+      }
+      return newId as number | null;
     };
 
     if (!parentId) {
@@ -268,13 +288,15 @@ const getValuesByParentId = async (
   try {
     connection = await pool.connect();
     const { parentId } = req.params;
+    const orgId = getActiveOrganizationId(req);
     const result = await connection.query(
-      "SELECT * FROM public.get_donation_values($1)",
-      [parentId],
+      `SELECT * FROM public.fn_get_donation_master_values_by_parent($1, $2)`,
+      [parentId === "null" ? null : parentId, orgId],
     );
+    const rows = result.rows;
     res
       .status(HttpStatusCodes.OK)
-      .json({ success: true, data: result.rows.map(normalizeRow) });
+      .json({ success: true, data: rows.map(normalizeRow) });
   } catch (error: unknown) {
     logger.error({ error }, "Error fetching donation values by parent id");
     res
@@ -289,12 +311,15 @@ const getCategories = async (req: Request, res: Response): Promise<void> => {
   let connection: PoolClient | undefined;
   try {
     connection = await pool.connect();
+    const orgId = getActiveOrganizationId(req);
     const result = await connection.query(
-      "SELECT * FROM public.get_donation_categories()",
+      `SELECT * FROM public.fn_get_donation_master_categories($1)`,
+      [orgId],
     );
+    const rows = result.rows;
     res
       .status(HttpStatusCodes.OK)
-      .json({ success: true, data: result.rows.map(normalizeRow) });
+      .json({ success: true, data: rows.map(normalizeRow) });
   } catch (error: unknown) {
     logger.error({ error }, "Error fetching donation categories");
     res

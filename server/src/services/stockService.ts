@@ -5,6 +5,7 @@ import type { PoolClient } from "pg";
 import pool from "@src/db/db";
 import HttpStatusCodes from "@src/common/constants/HttpStatusCodes";
 import { getPaginationOffset, LIST_PAGE_SIZE } from "@src/common/pagination";
+import { getActiveOrganizationId } from "@src/common/util/tenantHelper";
 import type {
   StockInPayload,
   StockInBatchPayload,
@@ -51,6 +52,44 @@ const normalizeStockItem = (item: any) => ({
   ...item,
   status: normalizeStatusFromDb(item.status),
 });
+
+const filterRowsByOrganization = async (
+  connection: PoolClient,
+  rows: any[],
+  orgId: number,
+) => {
+  const hasOrganizationMeta = rows.some(
+    (row) => row && Object.prototype.hasOwnProperty.call(row, "organization_id"),
+  );
+
+  if (!hasOrganizationMeta) {
+    const allowedItemsResult = await connection.query(
+      "SELECT * FROM public.fn_get_scoped_stock_item_ids($1::BIGINT)",
+      [orgId],
+    );
+
+    const allowedItemIds = new Set(
+      (allowedItemsResult.rows || [])
+        .map((row) => Number(row.id))
+        .filter((id) => Number.isFinite(id)),
+    );
+
+    return rows.filter((row) => {
+      const rowId = Number(row?.id);
+      return !Number.isFinite(rowId) || allowedItemIds.has(rowId);
+    });
+  }
+
+  return rows.filter((row: any) => {
+    const value = row?.organization_id;
+    return (
+      value === null ||
+      value === undefined ||
+      value === "" ||
+      Number(value) === orgId
+    );
+  });
+};
 
 const nextItemCode = async (connection: PoolClient) => {
   const result = await connection.query(
@@ -196,6 +235,7 @@ const createPurchaseExpenseTransaction = async (
   invoiceNo: string | null,
   amount: number,
   paymentMode: string | null,
+  orgId: number | null = null,
 ): Promise<void> => {
   if (amount <= 0) return;
 
@@ -204,7 +244,7 @@ const createPurchaseExpenseTransaction = async (
     : "Stock purchase";
 
   await connection.query(
-    `SELECT * FROM public.fn_add_ngo_fund_transaction($1, $2, $3, $4, $5, $6, $7)`,
+    `SELECT * FROM public.fn_add_ngo_fund_transaction($1, $2, $3, $4, $5, $6, $7, $8::bigint)`,
     [
       txn_date,
       description,
@@ -213,20 +253,24 @@ const createPurchaseExpenseTransaction = async (
       amount,
       invoiceNo || null,
       paymentMode || null,
+      orgId,
     ],
   );
 };
 
-const getItems = async (_req: Request, res: Response): Promise<void> => {
+const getItems = async (req: Request, res: Response): Promise<void> => {
   let connection: PoolClient | undefined;
   try {
     connection = await pool.connect();
+    const orgId = getActiveOrganizationId(req);
     const result = await connection.query(
-      `SELECT * FROM public.fn_get_stock_items()`,
+      `SELECT * FROM public.fn_get_stock_items($1::bigint)`,
+      [orgId],
     );
+    const rows = result.rows;
     res.status(HttpStatusCodes.OK).json({
       success: true,
-      data: result.rows.map(normalizeStockItem),
+      data: rows.map(normalizeStockItem),
     });
   } catch (error) {
     logger.error({ error }, "Error fetching stock items");
@@ -338,6 +382,13 @@ const addItem = async (req: Request, res: Response): Promise<void> => {
     );
 
     const newItem = result.rows[0];
+    const orgId = getActiveOrganizationId(req);
+    if (newItem?.id && orgId !== null) {
+      await connection.query(
+        "SELECT public.fn_assign_organization('stock_items', $1::bigint, $2::bigint)",
+        [newItem.id, orgId],
+      );
+    }
 
     // Only create a stock_in + ledger entry if there is an actual opening stock > 0
     const openingStock = toNumber(payload.current_stock);
@@ -494,14 +545,22 @@ const getVendorNames = async (_req: Request, res: Response): Promise<void> => {
   }
 };
 
-const getStockIn = async (_req: Request, res: Response): Promise<void> => {
+const getStockIn = async (req: Request, res: Response): Promise<void> => {
   let connection: PoolClient | undefined;
   try {
     connection = await pool.connect();
+    const orgId = getActiveOrganizationId(req);
     const result = await connection.query(
-      `SELECT * FROM public.fn_get_stock_in()`,
+      `SELECT * FROM public.fn_get_stock_in($1)`,
+      [orgId],
     );
-    res.status(HttpStatusCodes.OK).json({ success: true, data: result.rows });
+    let rows = result.rows;
+    if (orgId !== null) {
+      rows = rows.filter(
+        (r: any) => r.organization_id === null || Number(r.organization_id) === orgId,
+      );
+    }
+    res.status(HttpStatusCodes.OK).json({ success: true, data: rows });
   } catch (error) {
     logger.error({ error }, "Error fetching incoming stock");
     res
@@ -543,7 +602,7 @@ const addStockIn = async (req: Request, res: Response): Promise<void> => {
           resolved_linkedDonationId: linkedDonationId,
           resolved_linkedFundTransactionId: linkedFundTransactionId,
         },
-        "addStockIn - resolved linked donation",
+        "addStockIn - linked donation resolved",
       );
     }
 
@@ -562,12 +621,17 @@ const addStockIn = async (req: Request, res: Response): Promise<void> => {
     );
     const isFinance = isFinanceRes.rows[0]?.is_finance || false;
 
+    const orgId = getActiveOrganizationId(req);
+
     if (!isFinance && (payload.source === "Purchase" || payload.source === "Self Purchase")) {
       const purchaseAmount = qty * unitCost;
-      const summary = await connection.query(`SELECT * FROM public.fn_get_ngo_funds_summary()`);
+      const summary = await connection.query(
+        `SELECT * FROM public.fn_get_ngo_funds_summary($1::bigint)`,
+        [orgId],
+      );
       const row = summary.rows[0];
       const availableBalance = row ? Number(row.total_received_all_time) - Number(row.total_spent_all_time) : 0;
-      
+
       if (purchaseAmount > availableBalance) {
         res.status(HttpStatusCodes.BAD_REQUEST).json({
           success: false,
@@ -594,8 +658,8 @@ const addStockIn = async (req: Request, res: Response): Promise<void> => {
       }
 
       const fundCheck = await connection.query(
-        `SELECT receipt_no, balance FROM public.fn_get_donation_fund_balance_by_id($1)`,
-        [fundTransactionId],
+        `SELECT receipt_no, balance FROM public.fn_get_donation_fund_balance_by_id($1::bigint, $2::bigint)`,
+        [fundTransactionId, orgId],
       );
       if (fundCheck.rows.length === 0) {
         res.status(HttpStatusCodes.BAD_REQUEST).json({
@@ -620,7 +684,7 @@ const addStockIn = async (req: Request, res: Response): Promise<void> => {
       const donationExistsInDb = await donationExists(
         connection,
         linkedDonationId,
-        );
+      );
       if (!donationExistsInDb) {
         res.status(HttpStatusCodes.BAD_REQUEST).json({
           success: false,
@@ -633,10 +697,13 @@ const addStockIn = async (req: Request, res: Response): Promise<void> => {
 
     if (!isFinance && (payload.source === "Purchase" || payload.source === "Self Purchase") && unitCost > 0) {
       const totalCost = qty * unitCost;
-      const statsResult = await connection.query(`SELECT * FROM public.fn_get_ngo_funds_summary()`);
+      const statsResult = await connection.query(
+        `SELECT * FROM public.fn_get_ngo_funds_summary($1::bigint)`,
+        [orgId],
+      );
       const statsRow = statsResult.rows[0];
       const balance = Number(statsRow?.total_received_all_time || 0) - Number(statsRow?.total_spent_all_time || 0);
-      
+
       if (totalCost > balance) {
         res.status(HttpStatusCodes.BAD_REQUEST).json({
           success: false,
@@ -691,6 +758,15 @@ const addStockIn = async (req: Request, res: Response): Promise<void> => {
           payload.invoice_no || null,
           purchaseAmount,
           payload.payment_mode || null,
+          orgId,
+        );
+      }
+
+      const newStockInId = result.rows[0]?.id;
+      if (newStockInId && orgId !== null) {
+        await connection.query(
+          "SELECT public.fn_assign_organization('stock_in', $1::bigint, $2::bigint)",
+          [newStockInId, orgId],
         );
       }
 
@@ -741,14 +817,22 @@ const addStockIn = async (req: Request, res: Response): Promise<void> => {
   }
 };
 
-const getStockOut = async (_req: Request, res: Response): Promise<void> => {
+const getStockOut = async (req: Request, res: Response): Promise<void> => {
   let connection: PoolClient | undefined;
   try {
     connection = await pool.connect();
+    const orgId = getActiveOrganizationId(req);
     const result = await connection.query(
-      `SELECT * FROM public.fn_get_stock_out()`,
+      `SELECT * FROM public.fn_get_stock_out($1)`,
+      [orgId],
     );
-    res.status(HttpStatusCodes.OK).json({ success: true, data: result.rows });
+    let rows = result.rows;
+    if (orgId !== null) {
+      rows = rows.filter(
+        (r: any) => r.organization_id === null || Number(r.organization_id) === orgId,
+      );
+    }
+    res.status(HttpStatusCodes.OK).json({ success: true, data: rows });
   } catch (error) {
     logger.error({ error }, "Error fetching stock issue records");
     res
@@ -810,8 +894,10 @@ const addStockOut = async (req: Request, res: Response): Promise<void> => {
 
     // ✅ For Finance items: validate against overall NGO fund balance
     if (isFinanceItem) {
+      const orgId = getActiveOrganizationId(req);
       const summary = await connection.query(
-        `SELECT * FROM public.fn_get_ngo_funds_summary()`,
+        `SELECT * FROM public.fn_get_ngo_funds_summary($1::bigint)`,
+        [orgId],
       );
       const row = summary.rows[0];
       const availableBalance = row
@@ -842,11 +928,11 @@ const addStockOut = async (req: Request, res: Response): Promise<void> => {
         benefitItemId ?? toNullableBigInt(itemLink.benefit_item_id);
     }
 
+    // Derive source: if user explicitly provided a source (e.g. "Scrap", "Return to Donor"),
+    // use it. Otherwise default to "Beneficiary" when a beneficiary is linked, or "Issue Stock".
     let source = payload.source || null;
     if (!source) {
-      if (projectId) {
-        source = "Project";
-      } else if ((payload.purpose as string) === "Beneficiary Tracking") {
+      if (beneficiaryInput) {
         source = "Beneficiary";
       } else {
         source = "Issue Stock";
@@ -855,7 +941,9 @@ const addStockOut = async (req: Request, res: Response): Promise<void> => {
 
     await connection.query("BEGIN");
 
-    // ✅ Updated function call with project fields and source
+    const orgId = getActiveOrganizationId(req);
+
+    // ✅ Updated function call with project fields, source, and organization_id
     const result = await connection.query(
       `SELECT *
        FROM public.fn_issue_stock_out(
@@ -872,7 +960,8 @@ const addStockOut = async (req: Request, res: Response): Promise<void> => {
          $11::UUID,
          $12::NUMERIC,
          $13::VARCHAR,
-         $14::VARCHAR
+         $14::VARCHAR,
+         $15::BIGINT
        )`,
       [
         itemId,
@@ -889,6 +978,7 @@ const addStockOut = async (req: Request, res: Response): Promise<void> => {
         unitCost,
         payload.payment_mode || null,
         source,
+        orgId,
       ],
     );
 
@@ -909,6 +999,13 @@ const addStockOut = async (req: Request, res: Response): Promise<void> => {
       return;
     }
 
+    if (issueResult.stock_out_id && orgId !== null) {
+      await connection.query(
+        "SELECT public.fn_assign_organization('stock_out', $1::bigint, $2::bigint)",
+        [issueResult.stock_out_id, orgId],
+      );
+    }
+
     await connection.query("COMMIT");
 
     res.status(HttpStatusCodes.OK).json({
@@ -920,7 +1017,7 @@ const addStockOut = async (req: Request, res: Response): Promise<void> => {
       message: issueResult.message,
     });
   } catch (error) {
-    await connection?.query("ROLLBACK").catch(() => {});
+    await connection?.query("ROLLBACK").catch(() => { });
 
     logger.error({ error }, "Error issuing stock");
 
@@ -938,11 +1035,18 @@ const getLedger = async (req: Request, res: Response): Promise<void> => {
   try {
     connection = await pool.connect();
     const itemId = req.query.item_id ? Number(req.query.item_id) : null;
+    const orgId = getActiveOrganizationId(req);
     const result = await connection.query(
-      `SELECT * FROM public.fn_get_stock_ledger($1)`,
-      [itemId],
+      `SELECT * FROM public.fn_get_stock_ledger($1, $2)`,
+      [itemId, orgId],
     );
-    res.status(HttpStatusCodes.OK).json({ success: true, data: result.rows });
+    let rows = result.rows;
+    if (orgId !== null) {
+      rows = rows.filter(
+        (r: any) => r.organization_id === null || Number(r.organization_id) === orgId,
+      );
+    }
+    res.status(HttpStatusCodes.OK).json({ success: true, data: rows });
   } catch (error) {
     logger.error({ error }, "Error fetching stock ledger");
     res
@@ -953,12 +1057,14 @@ const getLedger = async (req: Request, res: Response): Promise<void> => {
   }
 };
 
-const getSummary = async (_req: Request, res: Response): Promise<void> => {
+const getSummary = async (req: Request, res: Response): Promise<void> => {
   let connection: PoolClient | undefined;
   try {
     connection = await pool.connect();
+    const orgId = getActiveOrganizationId(req);
     const result = await connection.query(
-      `SELECT * FROM public.fn_get_stock_summary()`,
+      `SELECT * FROM public.fn_get_stock_summary($1)`,
+      [orgId],
     );
     res
       .status(HttpStatusCodes.OK)
@@ -974,14 +1080,16 @@ const getSummary = async (_req: Request, res: Response): Promise<void> => {
 };
 
 const getBenefitCategories = async (
-  _req: Request,
+  req: Request,
   res: Response,
 ): Promise<void> => {
   let connection: PoolClient | undefined;
   try {
     connection = await pool.connect();
+    const orgId = getActiveOrganizationId(req);
     const result = await connection.query(
-      `SELECT * FROM public.fn_get_stock_master_categories()`,
+      `SELECT * FROM public.fn_get_stock_master_categories($1)`,
+      [orgId],
     );
     res.status(HttpStatusCodes.OK).json({ success: true, data: result.rows });
   } catch (error) {
@@ -1008,9 +1116,10 @@ const getBenefitItems = async (req: Request, res: Response): Promise<void> => {
       return;
     }
     connection = await pool.connect();
+    const orgId = getActiveOrganizationId(req);
     const result = await connection.query(
-      `SELECT * FROM public.fn_get_stock_master_values($1)`,
-      [categoryId],
+      `SELECT * FROM public.fn_get_stock_master_values($1, $2)`,
+      [categoryId, orgId],
     );
 
     const filteredRows = result.rows
@@ -1176,6 +1285,8 @@ const addStockInBatch = async (req: Request, res: Response): Promise<void> => {
       }
     }
 
+    const orgId = getActiveOrganizationId(req);
+
     if (payload.source === "Purchase" || payload.source === "Self Purchase") {
       let nonFinanceTotalCost = 0;
       for (const line of lines) {
@@ -1190,10 +1301,13 @@ const addStockInBatch = async (req: Request, res: Response): Promise<void> => {
       }
 
       if (nonFinanceTotalCost > 0) {
-        const summary = await connection.query(`SELECT * FROM public.fn_get_ngo_funds_summary()`);
+        const summary = await connection.query(
+          `SELECT * FROM public.fn_get_ngo_funds_summary($1::bigint)`,
+          [orgId],
+        );
         const row = summary.rows[0];
         const availableBalance = row ? Number(row.total_received_all_time) - Number(row.total_spent_all_time) : 0;
-        
+
         if (nonFinanceTotalCost > availableBalance) {
           res.status(HttpStatusCodes.BAD_REQUEST).json({
             success: false,
@@ -1281,7 +1395,7 @@ const addStockInBatch = async (req: Request, res: Response): Promise<void> => {
     await connection.query("BEGIN");
 
     const result = await connection.query(
-      `SELECT * FROM public.fn_add_stock_in_batch($1::VARCHAR, $2::VARCHAR, $3::VARCHAR, $4::DATE, $5::VARCHAR, $6::BIGINT, $7::JSON, $8::VARCHAR, $9::TEXT, $10::VARCHAR, $11::VARCHAR)`,
+      `SELECT * FROM public.fn_add_stock_in_batch($1::VARCHAR, $2::VARCHAR, $3::VARCHAR, $4::DATE, $5::VARCHAR, $6::BIGINT, $7::JSON, $8::VARCHAR, $9::TEXT, $10::VARCHAR, $11::VARCHAR, $12::BIGINT)`,
       [
         payload.source,
         payload.vendor_donor_name || null,
@@ -1294,6 +1408,7 @@ const addStockInBatch = async (req: Request, res: Response): Promise<void> => {
         payload.invoice_file || null,
         payload.added_by || null,
         payload.entry_reason || null,
+        orgId,
       ],
     );
 
@@ -1318,6 +1433,7 @@ const addStockInBatch = async (req: Request, res: Response): Promise<void> => {
           payload.invoice_no || null,
           nonFinanceTotalCost,
           payload.payment_mode || null,
+          orgId,
         );
       }
     }
@@ -1492,14 +1608,16 @@ const updateStockOut = async (req: Request, res: Response): Promise<void> => {
 };
 
 const getDonationFunds = async (
-  _req: Request,
+  req: Request,
   res: Response,
 ): Promise<void> => {
   let connection: PoolClient | undefined;
   try {
     connection = await pool.connect();
+    const orgId = getActiveOrganizationId(req);
     const result = await connection.query(
-      `SELECT * FROM public.fn_get_donation_fund_balance()`,
+      `SELECT * FROM public.fn_get_donation_fund_balance($1::bigint)`,
+      [orgId],
     );
     res.status(HttpStatusCodes.OK).json({ success: true, data: result.rows });
   } catch (error) {
@@ -1519,6 +1637,7 @@ const getFundDebug = async (req: Request, res: Response): Promise<void> => {
       ? String(req.query.receipt_no).trim()
       : null;
     const id = req.query.id ? Number(req.query.id) : null;
+    const orgId = getActiveOrganizationId(req);
 
     if (!receiptNo && !id) {
       res.status(HttpStatusCodes.BAD_REQUEST).json({
@@ -1546,8 +1665,8 @@ const getFundDebug = async (req: Request, res: Response): Promise<void> => {
 
     const fund = txResult.rows[0];
     const balanceRes = await connection.query(
-      `SELECT receipt_no, balance, utilized, amount FROM public.fn_get_donation_fund_balance_by_id($1)`,
-      [Number(fund.id)],
+      `SELECT receipt_no, balance, utilized, amount FROM public.fn_get_donation_fund_balance_by_id($1::bigint, $2::bigint)`,
+      [Number(fund.id), orgId],
     );
 
     res.status(HttpStatusCodes.OK).json({
@@ -1567,19 +1686,22 @@ const getFundDebug = async (req: Request, res: Response): Promise<void> => {
   }
 };
 
-const getNgoFundsData = async (_req: Request, res: Response): Promise<void> => {
+const getNgoFundsData = async (req: Request, res: Response): Promise<void> => {
   let connection: PoolClient | undefined;
   try {
     connection = await pool.connect();
+    const orgId = getActiveOrganizationId(req);
 
     // 1. Fetch transactions with running balance via stored function
     const txResult = await connection.query(
-      `SELECT * FROM public.fn_get_ngo_fund_transactions()`,
+      `SELECT * FROM public.fn_get_ngo_fund_transactions($1::bigint)`,
+      [orgId],
     );
 
     // 2. Fetch stats via stored function
     const statsResult = await connection.query(
-      `SELECT * FROM public.fn_get_ngo_funds_summary()`,
+      `SELECT * FROM public.fn_get_ngo_funds_summary($1::bigint)`,
+      [orgId],
     );
     const statsRow = statsResult.rows[0];
 
@@ -1591,12 +1713,14 @@ const getNgoFundsData = async (_req: Request, res: Response): Promise<void> => {
 
     // 3. Fetch Fund Sources list via stored function
     const sourcesResult = await connection.query(
-      `SELECT * FROM public.fn_get_ngo_fund_sources()`,
+      `SELECT * FROM public.fn_get_ngo_fund_sources($1::bigint)`,
+      [orgId],
     );
 
     // 4. Fetch Fund Utilisation via stored function
     const utilisationResult = await connection.query(
-      `SELECT * FROM public.fn_get_ngo_fund_utilisation()`,
+      `SELECT * FROM public.fn_get_ngo_fund_utilisation($1::bigint)`,
+      [orgId],
     );
 
     res.status(HttpStatusCodes.OK).json({
@@ -1625,14 +1749,16 @@ const getNgoFundsData = async (_req: Request, res: Response): Promise<void> => {
 };
 
 const getNgoFundBalance = async (
-  _req: Request,
+  req: Request,
   res: Response,
 ): Promise<void> => {
   let connection: PoolClient | undefined;
   try {
     connection = await pool.connect();
+    const orgId = getActiveOrganizationId(req);
     const statsResult = await connection.query(
-      `SELECT * FROM public.fn_get_ngo_funds_summary()`,
+      `SELECT * FROM public.fn_get_ngo_funds_summary($1::bigint)`,
+      [orgId],
     );
     const row = statsResult.rows[0];
     const totalReceived = Number(row?.total_received_all_time || 0);
@@ -1665,6 +1791,7 @@ const addNgoFundTransaction = async (
       txn_type,
       amount,
       reference_no,
+      payment_mode,
     } = req.body;
 
     if (
@@ -1700,10 +1827,11 @@ const addNgoFundTransaction = async (
     }
 
     connection = await pool.connect();
+    const orgId = getActiveOrganizationId(req);
 
     // Insert new transaction via stored function
     const result = await connection.query(
-      `SELECT * FROM public.fn_add_ngo_fund_transaction($1, $2, $3, $4, $5, $6)`,
+      `SELECT * FROM public.fn_add_ngo_fund_transaction($1, $2, $3, $4, $5, $6, $7, $8::bigint)`,
       [
         txn_date,
         description,
@@ -1711,6 +1839,8 @@ const addNgoFundTransaction = async (
         txn_type,
         amtNum,
         reference_no || null,
+        payment_mode || null,
+        orgId,
       ],
     );
 
@@ -1742,22 +1872,39 @@ const getItemsPaginated = async (
       ? Number(req.query.category_id)
       : null;
     const itemType = (req.query.item_type as string) || null; // "Consumable" | "Non-Consumable"
+    const orgId = getActiveOrganizationId(req);
     connection = await pool.connect();
     const [countResult, result] = await Promise.all([
       connection.query(
-        `SELECT public.fn_get_stock_items_count($1::VARCHAR, $2::BIGINT, $3::VARCHAR) AS total_count`,
-        [search, categoryId, itemType],
+        `SELECT 
+           COUNT(*)::BIGINT AS total_count,
+           COALESCE(SUM(current_stock), 0)::NUMERIC AS total_stock_qty
+         FROM public.fn_get_stock_items($1::BIGINT)
+         WHERE status IN ('A', 'I')
+           AND ($2::VARCHAR IS NULL OR $2::VARCHAR = ''
+             OR LOWER(COALESCE(code::TEXT,'')) LIKE '%' || LOWER($2::VARCHAR) || '%'
+             OR LOWER(name) LIKE '%' || LOWER($2::VARCHAR) || '%'
+             OR LOWER(COALESCE(location,'')) LIKE '%' || LOWER($2::VARCHAR) || '%')
+           AND ($3::BIGINT IS NULL 
+                OR benefit_category_id = $3::BIGINT
+                OR category IN (SELECT name FROM public.asset_master WHERE id = $3::BIGINT)
+                OR category IN (SELECT type_name FROM public.stock_master WHERE id = $3::BIGINT))
+           AND ($4::VARCHAR IS NULL OR $4::VARCHAR = '' OR $4::VARCHAR = 'All' OR item_type = $4::VARCHAR)`,
+        [orgId, search, categoryId, itemType],
       ),
       connection.query(
-        `SELECT * FROM public.fn_get_stock_items_paginated($1::VARCHAR, $2::BIGINT, $3::VARCHAR, $4::INT, $5::INT)`,
-        [search, categoryId, itemType, limit, offset],
+        `SELECT * FROM public.fn_get_stock_items_paginated($1::VARCHAR, $2::BIGINT, $3::VARCHAR, $4::INT, $5::INT, $6::BIGINT)`,
+        [search, categoryId, itemType, limit, offset, orgId],
       ),
     ]);
     const totalCount = Number(countResult.rows[0]?.total_count) || 0;
+    const totalStockQty = parseFloat(countResult.rows[0]?.total_stock_qty || 0);
+    const rows = result.rows;
     res.status(HttpStatusCodes.OK).json({
       success: true,
-      data: result.rows.map(normalizeStockItem),
+      data: rows.map(normalizeStockItem),
       total: totalCount,
+      totalStockQty: totalStockQty,
       limit,
     });
   } catch (error) {
@@ -1779,19 +1926,26 @@ const getStockInPaginated = async (
     const limit = LIST_PAGE_SIZE;
     const offset = getPaginationOffset(req.query);
     const search = (req.query.search as string) || null;
+    const orgId = getActiveOrganizationId(req);
     connection = await pool.connect();
     const countResult = await connection.query(
-      `SELECT public.fn_get_stock_in_count($1) AS total_count`,
-      [search],
+      `SELECT public.fn_get_stock_in_count($1, $2) AS total_count`,
+      [search, orgId],
     );
     const result = await connection.query(
-      `SELECT * FROM public.fn_get_stock_in_paginated($1, $2, $3)`,
-      [limit, offset, search],
+      `SELECT * FROM public.fn_get_stock_in_paginated($1, $2, $3, $4)`,
+      [limit, offset, search, orgId],
     );
     const totalCount = Number(countResult.rows[0]?.total_count) || 0;
+    let rows = result.rows;
+    if (orgId !== null) {
+      rows = rows.filter(
+        (r: any) => r.organization_id === null || Number(r.organization_id) === orgId,
+      );
+    }
     res
       .status(HttpStatusCodes.OK)
-      .json({ success: true, data: result.rows, total: totalCount, limit });
+      .json({ success: true, data: rows, total: totalCount, limit });
   } catch (error) {
     logger.error({ error }, "Error fetching stock-in paginated");
     res
@@ -1811,19 +1965,26 @@ const getStockOutPaginated = async (
     const limit = LIST_PAGE_SIZE;
     const offset = getPaginationOffset(req.query);
     const search = (req.query.search as string) || null;
+    const orgId = getActiveOrganizationId(req);
     connection = await pool.connect();
     const countResult = await connection.query(
-      `SELECT public.fn_get_stock_out_count($1) AS total_count`,
-      [search],
+      `SELECT public.fn_get_stock_out_count($1, $2) AS total_count`,
+      [search, orgId],
     );
     const result = await connection.query(
-      `SELECT * FROM public.fn_get_stock_out_paginated($1, $2, $3)`,
-      [limit, offset, search],
+      `SELECT * FROM public.fn_get_stock_out_paginated($1, $2, $3, $4)`,
+      [limit, offset, search, orgId],
     );
     const totalCount = Number(countResult.rows[0]?.total_count) || 0;
+    let rows = result.rows;
+    if (orgId !== null) {
+      rows = rows.filter(
+        (r: any) => r.organization_id === null || Number(r.organization_id) === orgId,
+      );
+    }
     res
       .status(HttpStatusCodes.OK)
-      .json({ success: true, data: result.rows, total: totalCount, limit });
+      .json({ success: true, data: rows, total: totalCount, limit });
   } catch (error) {
     logger.error({ error }, "Error fetching stock-out paginated");
     res

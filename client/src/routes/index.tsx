@@ -29,6 +29,12 @@ const AccessManagement = React.lazy(
   () => import("../pages/apps/AccessManagement"),
 );
 const Profile = React.lazy(() => import("../pages/apps/Profile"));
+const SubscriptionApp = React.lazy(() => import("../pages/apps/Subscription"));
+const PaymentDetailsApp = React.lazy(
+  () => import("../pages/apps/PaymentDetails"),
+);
+const BookDemo = React.lazy(() => import("../pages/public/BookDemo"));
+const StartTrial = React.lazy(() => import("../pages/public/StartTrial"));
 
 // Management Create/Edit Forms
 const BranchCreateForm = React.lazy(
@@ -39,6 +45,7 @@ const UserCreateForm = React.lazy(() => import("../pages/apps/Users/create"));
 const UserEditForm = React.lazy(() => import("../pages/apps/Users/edit"));
 const RoleCreateForm = React.lazy(() => import("../pages/apps/roles/create"));
 const RoleEditForm = React.lazy(() => import("../pages/apps/roles/edit"));
+const ChangePasswordForm = React.lazy(() => import("../pages/apps/Users/change-password"));
 // Department routes removed (reverted)
 const DepartmentCreateForm = React.lazy(
   () => import("../pages/apps/Department/create"),
@@ -381,12 +388,12 @@ const dashboardRoutes: RoutesProps = {
   icon: "home",
   header: "Navigation",
   children: [
-    {
-      path: "/",
-      name: "Root",
-      element: <Navigate to="/dashboard" />,
-      route: PrivateRoute,
-    },
+    //  {
+    //   path: "/",
+    //   name: "Root",
+    //   element: <Navigate to="/dashboard" />,
+    //   route: PrivateRoute,
+    // },
     {
       path: "/dashboard",
       name: "Dashboard",
@@ -549,6 +556,13 @@ const userManagementRoutes: RoutesProps = {
       path: "/management/users/view/:id",
       name: "View User",
       element: <UserViewForm />,
+      route: PrivateRoute,
+      roles: ["Admin"],
+    },
+    {
+      path: "/management/users/change-password/:id",
+      name: "Change Password",
+      element: <ChangePasswordForm />,
       route: PrivateRoute,
       roles: ["Admin"],
     },
@@ -1353,6 +1367,38 @@ const smtpConfigurationRoutes: RoutesProps = {
   element: <SMTPConfigurationApp />,
 };
 
+const subscriptionRoutes: RoutesProps = {
+  path: "/subscription",
+  name: "Subscription & Plans",
+  route: PrivateRoute,
+  element: <SubscriptionApp />,
+  header: "Apps",
+};
+
+const paymentRoutes: RoutesProps = {
+  path: "/apps/payment",
+  name: "Make Payment",
+  route: PrivateRoute,
+  element: <SubscriptionApp />,
+  header: "Apps",
+};
+
+const paymentDetailsRoutes: RoutesProps = {
+  path: "/payment-details",
+  name: "Payment Details",
+  route: PrivateRoute,
+  element: <PaymentDetailsApp />,
+  header: "Apps",
+};
+
+const paymentDetailsAliasRoutes: RoutesProps = {
+  path: "/management/payment-details",
+  name: "Payment Details",
+  route: PrivateRoute,
+  element: <PaymentDetailsApp />,
+  header: "Apps",
+};
+
 const appRoutes = [
   organizationAppRoutes,
   usersAppRoutes,
@@ -1391,6 +1437,9 @@ const appRoutes = [
   emailConfigurationRoutes,
   smtpConfigurationRoutes,
   profileRoute,
+  subscriptionRoutes,
+  paymentDetailsRoutes,
+  paymentDetailsAliasRoutes,
 ];
 
 // tables
@@ -1754,6 +1803,30 @@ const authRoutes: RoutesProps[] = [
 
 // public routes
 const otherPublicRoutes = [
+  {
+    path: "/start-trial",
+    name: "Start Free Trial",
+    element: <StartTrial />,
+    route: Route,
+  },
+  {
+    path: "/trial",
+    name: "Start Free Trial",
+    element: <StartTrial />,
+    route: Route,
+  },
+  {
+    path: "/free-trial",
+    name: "Start Free Trial",
+    element: <StartTrial />,
+    route: Route,
+  },
+  {
+    path: "/book-demo",
+    name: "Book a Demo",
+    element: <BookDemo />,
+    route: Route,
+  },
   {
     path: "/maintenance",
     name: "Maintenance",

@@ -198,7 +198,7 @@ const ProjectsDashboard = () => {
           offsetY: -15,
         },
         xaxis: {
-          categories: budgetByProject.map((item) => item.project_name),
+          categories: budgetByProject.map((item: any) => item.project_name || item.label || "Project"),
           labels: { rotate: -45, trim: true, hideOverlappingLabels: false, style: { fontSize: "11px" } },
         },
         yaxis: {
@@ -391,9 +391,9 @@ const ProjectsDashboard = () => {
         <div className="pr-kpi-row">
           {loading ? Array.from({ length: 5 }).map((_, i) => <LoadingBlock key={i} />) : (
             <>
-              <KpiCard accent="gold"  label="Total sanctioned"  value={fmtCurrency(kpi?.total_sanctioned)}  note={`${fmtNumber(kpi?.total_projects)} projects – ${fmtNumber(kpi?.active_projects)} active`} />
-              <KpiCard accent="brick" label="Expenses logged"   value={fmtCurrency(kpi?.expense_total)}     note={`${fmtNumber(kpi?.expense_entries)} expense entries`} />
-              <KpiCard accent="plum"  label="Milestone success" value={`${fmtNumber(kpi?.milestone_success_rate)}%`} note={`${fmtNumber(kpi?.completed_milestones)} completed – ${fmtNumber(kpi?.total_milestones)} total`} />
+              <KpiCard accent="gold"  label="Total sanctioned"  value={fmtCurrency(kpi?.total_sanctioned ?? (kpi as any)?.sanctioned_budget ?? 0)}  note={`${fmtNumber(kpi?.total_projects)} projects – ${fmtNumber(kpi?.active_projects)} active`} />
+              <KpiCard accent="brick" label="Expenses logged"   value={fmtCurrency(kpi?.expense_total ?? (kpi as any)?.total_expenses ?? 0)}     note={`${fmtNumber((kpi as any)?.expense_entries ?? kpi?.total_expenses ?? 0)} expense entries`} />
+              <KpiCard accent="plum"  label="Milestone success" value={`${fmtNumber(kpi?.milestone_success_rate ?? 0)}%`} note={`${fmtNumber(kpi?.completed_milestones)} completed – ${fmtNumber(kpi?.total_milestones)} total`} />
             </>
           )}
         </div>
@@ -411,8 +411,8 @@ const ProjectsDashboard = () => {
               <ReactApexChart
                 options={budgetProjectChart}
                 series={[
-                  { name: "Sanctioned", data: budgetByProject.map((item) => toNumber(item.sanctioned_budget)) },
-                  { name: "Utilized", data: budgetByProject.map((item) => toNumber(item.utilized)) },
+                  { name: "Sanctioned", data: budgetByProject.map((item: any) => toNumber(item.sanctioned_budget ?? item.sanctioned)) },
+                  { name: "Utilized", data: budgetByProject.map((item: any) => toNumber(item.utilized ?? item.utilized_budget ?? item.expenses)) },
                 ]}
                 type="bar"
                 height={330}

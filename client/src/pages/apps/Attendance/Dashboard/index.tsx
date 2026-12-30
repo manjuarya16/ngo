@@ -75,7 +75,7 @@ export default function AttendanceDashboard() {
             show: true,
             total: {
               show: true,
-              label: "Total Staff",
+              label: "Total Users",
               formatter: () => `${totalStaff}`
             }
           }
@@ -139,7 +139,7 @@ export default function AttendanceDashboard() {
     yaxis: { labels: { formatter: (v: number) => String(Math.round(v)) } },
     legend: { show: false },
     dataLabels: { enabled: true, formatter: (v: number) => String(Math.round(v)) },
-    tooltip: { y: { formatter: (v: number) => `${v} staff` } },
+    tooltip: { y: { formatter: (v: number) => `${v} users` } },
   }), [presentToday, absentToday, onLeaveToday]);
 
   return (
@@ -149,7 +149,7 @@ export default function AttendanceDashboard() {
       {/* KPI Cards Row */}
       <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4 mb-6">
         <div className="card p-4 bg-white dark:bg-slate-800 rounded-lg shadow-sm border border-slate-200 dark:border-slate-700">
-          <p className="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">Total Active Staff</p>
+          <p className="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">Total Active Users</p>
           <h3 className="text-2xl font-bold text-slate-800 dark:text-white mt-2">{totalStaff}</h3>
           <span className="text-xs text-slate-400 mt-1 block">Registered in system</span>
         </div>
@@ -181,7 +181,7 @@ export default function AttendanceDashboard() {
         <div className="card p-4 bg-white dark:bg-slate-800 rounded-lg shadow-sm border border-slate-200 dark:border-slate-700">
           <p className="text-xs font-semibold text-indigo-600 dark:text-indigo-400 uppercase tracking-wider">Attendance Rate</p>
           <h3 className="text-2xl font-bold text-indigo-600 dark:text-indigo-400 mt-2">{attendanceRate}%</h3>
-          <span className="text-xs text-indigo-500 mt-1 block">Of active staff</span>
+          <span className="text-xs text-indigo-500 mt-1 block">Of active users</span>
         </div>
       </div>
 

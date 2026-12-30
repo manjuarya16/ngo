@@ -13,7 +13,7 @@ import useModuleAccess from "@/hooks/useModuleAccess";
 
 const DonationsMasterApp = () => {
   const navigate = useNavigate();
-  const { categories, masters, loading, getCategories, getAllMasters } =
+  const { categories, masters, loading, getCategories, getAllMasters, deleteMaster } =
     useDonationMasterStore();
 
   const [searchQuery, setSearchQuery] = useState("");
@@ -90,6 +90,7 @@ const DonationsMasterApp = () => {
             <MainCategoryTable
               categories={filteredCategories}
               allMasters={masters || []}
+              onDelete={async (id) => { await deleteMaster(id); getCategories(); }}
             />
           )}
         </div>

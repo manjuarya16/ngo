@@ -1,14 +1,17 @@
 import { useNavigate } from "react-router-dom";
+import { showConfirmDialog } from "@/utils/swalAlert";
 import type { MainCategoryTableProps } from "@/interface/donationMasterInterface";
 import useModuleAccess from "@/hooks/useModuleAccess";
 
 const MainCategoryTable = ({
   categories,
   allMasters,
-}: MainCategoryTableProps) => {
+  onDelete,
+}: MainCategoryTableProps & { onDelete: (id: number) => void }) => {
   const navigate = useNavigate();
 
-  const { can_update } = useModuleAccess("donations-master");
+  const { can_add, can_update, can_delete } =
+    useModuleAccess("donations-master");
 
   const getSubCount = (categoryId: number) =>
     allMasters.filter((m) => m.parent_id === categoryId).length;
@@ -59,17 +62,6 @@ const MainCategoryTable = ({
                 className="flex items-center gap-1"
                 onClick={(e) => e.stopPropagation()}
               >
-                {can_update && category.id !== 18 && (
-                  <button
-                    onClick={() =>
-                      navigate(`/apps/donations-master/edit/${category.id}`)
-                    }
-                    title="Edit Category"
-                    className="p-1.5 rounded-lg text-amber-500 hover:bg-amber-50 dark:hover:bg-amber-900/30"
-                  >
-                    <i className="mgc_edit_line text-base"></i>
-                  </button>
-                )}
                 <button
                   onClick={() =>
                     navigate(`/apps/donations-master/sub/${category.id}`)
@@ -144,17 +136,6 @@ const MainCategoryTable = ({
                   onClick={(e) => e.stopPropagation()}
                 >
                   <div className="flex items-center justify-center gap-2">
-                    {can_update && category.id !== 18 && (
-                      <button
-                        onClick={() =>
-                          navigate(`/apps/donations-master/edit/${category.id}`)
-                        }
-                        title="Edit Category"
-                        className="p-1.5 rounded-lg text-amber-500 hover:bg-amber-50 dark:hover:bg-amber-900/30 transition-colors"
-                      >
-                        <i className="mgc_edit_line text-base"></i>
-                      </button>
-                    )}
                     <button
                       onClick={() =>
                         navigate(`/apps/donations-master/sub/${category.id}`)

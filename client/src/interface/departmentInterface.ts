@@ -23,7 +23,7 @@ export interface DepartmentStore {
   error: string | null;
   selectedDepartment: Department | null;
 
-  fetchDepartments: () => Promise<void>;
+  fetchDepartments: (force?: boolean) => Promise<void>;
   fetchDepartmentById: (id: number) => Promise<void>;
   addDepartment: (departmentData: any) => Promise<void>;
   updateDepartment: (id: number, departmentData: any) => Promise<void>;

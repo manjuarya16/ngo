@@ -12,8 +12,9 @@ const getSettings = async (req: Request, res: Response): Promise<void> => {
   try {
     connection = await pool.connect();
     
-    // Always fetch the first/only row (we only use one global configuration)
-    const result = await connection.query(`SELECT * FROM smtp_settings ORDER BY id ASC LIMIT 1`);
+    const result = await connection.query(
+      "SELECT * FROM public.fn_get_smtp_settings(NULL::bigint)",
+    );
 
     if (result.rows.length === 0) {
       res.status(HttpStatusCodes.NOT_FOUND).json({
@@ -55,46 +56,19 @@ const updateSettings = async (req: Request, res: Response): Promise<void> => {
 
     connection = await pool.connect();
 
-    const checkRes = await connection.query(`SELECT id FROM smtp_settings ORDER BY id ASC LIMIT 1`);
-    if (checkRes.rows.length === 0) {
-      res.status(HttpStatusCodes.NOT_FOUND).json({
-        success: false,
-        message: "SMTP settings not found to update",
-      });
-      return;
-    }
-
-    const id = checkRes.rows[0].id;
-
-    const query = `
-      UPDATE smtp_settings 
-      SET 
-        host = $1, 
-        port = $2, 
-        username = $3, 
-        password = $4, 
-        from_name = $5, 
-        from_email = $6, 
-        secure = $7, 
-        enable_email_delivery = $8,
-        updated_at = CURRENT_TIMESTAMP
-      WHERE id = $9
-      RETURNING *
-    `;
-    
-    const values = [
-      host, 
-      port, 
-      username, 
-      password, 
-      from_name, 
-      from_email, 
-      secure, 
-      enable_email_delivery,
-      id
-    ];
-
-    const result = await connection.query(query, values);
+    const result = await connection.query(
+      "SELECT * FROM public.fn_update_smtp_settings($1, $2, $3, $4, $5, $6, $7, $8, NULL::bigint)",
+      [
+        host, 
+        port, 
+        username, 
+        password, 
+        from_name, 
+        from_email, 
+        secure, 
+        enable_email_delivery
+      ]
+    );
 
     res.status(HttpStatusCodes.OK).json({
       success: true,

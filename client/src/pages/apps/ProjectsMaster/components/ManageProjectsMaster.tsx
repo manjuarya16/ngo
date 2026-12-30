@@ -258,7 +258,7 @@ const ManageProjectsMaster = () => {
                                     >
                                       <i className="mgc_eye_2_line text-base" />
                                     </button>
-                                    {can_update && (
+                                    {can_update && config.key !== "category" && (
                                       <button
                                         onClick={() =>
                                           navigate(
@@ -271,7 +271,7 @@ const ManageProjectsMaster = () => {
                                         <i className="mgc_edit_line text-base" />
                                       </button>
                                     )}
-                                    {can_delete && (
+                                    {can_delete && config.key !== "category" && (
                                       <button
                                         onClick={() => handleDelete(master.id)}
                                         className="p-1.5 rounded-lg text-red-500 hover:bg-red-50 dark:hover:bg-red-900/30 transition-colors"

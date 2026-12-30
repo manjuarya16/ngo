@@ -92,6 +92,8 @@ const StockReports = () => {
             ...stockIn.filter((s: any) => s.source === 'Donation').map((s: any) => s.vendor_donor_name),
             ...stockDonors.map((d: any) => d.donor_name)
           ]
+        : filters.source
+        ? stockIn.filter((s: any) => s.source === filters.source).map((s: any) => s.vendor_donor_name)
         : [
             ...stockIn.map((s: any) => s.vendor_donor_name),
             ...stockDonors.map((d: any) => d.donor_name)
@@ -392,6 +394,10 @@ const StockReports = () => {
                     <option value="">All</option>
                     <option value="Purchase">Purchase</option>
                     <option value="Donation">Donation</option>
+                    <option value="CSR">CSR</option>
+                    <option value="Stock Master">Stock Master</option>
+                    <option value="Update Master">Update Master</option>
+                    <option value="Self Entry">Self Entry</option>
                   </select>
                 </div>
                 <div className="w-full">

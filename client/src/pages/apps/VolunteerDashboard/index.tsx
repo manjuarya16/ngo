@@ -132,7 +132,7 @@ const VolunteerDashboard = () => {
     chart: { type: "donut", height: 260 },
     labels: statusLabels,
     colors: statusColors,
-    legend: { position: "bottom", fontSize: "12px", markers: { size: 4 } },
+    legend: { position: "bottom", fontSize: "12px", markers: { radius: 0 } },
     dataLabels: { enabled: false },
     stroke: { width: 4 },
   };
@@ -141,7 +141,7 @@ const VolunteerDashboard = () => {
     chart: { type: "donut", height: 260 },
     labels: ["Full day", "Half day", "Leave", "Absent"],
     colors: ["#0ea5e9", "#22c55e", "#f59e0b", "#ef4444"],
-    legend: { position: "bottom", fontSize: "12px", markers: { size: 4 } },
+    legend: { position: "bottom", fontSize: "12px", markers: { radius: 0 } },
     dataLabels: { enabled: false },
     stroke: { width: 4 },
   };
@@ -150,7 +150,7 @@ const VolunteerDashboard = () => {
     chart: { type: "donut", height: 260 },
     labels: ["Professional", "Community", "Corporate", "Other"],
     colors: ["#8b5cf6", "#38bdf8", "#22c55e", "#fb923c"],
-    legend: { position: "bottom", fontSize: "12px", markers: { size: 4 } },
+    legend: { position: "bottom", fontSize: "12px", markers: { radius: 0 } },
     dataLabels: { enabled: false },
     stroke: { width: 4 },
   };
@@ -159,7 +159,7 @@ const VolunteerDashboard = () => {
     chart: { type: "donut", height: 260 },
     labels: ["Completed", "In Progress", "Pending"],
     colors: ["#22c55e", "#3b82f6", "#f59e0b"],
-    legend: { position: "bottom", fontSize: "12px", markers: { size: 4 } },
+    legend: { position: "bottom", fontSize: "12px", markers: { radius: 0 } },
     dataLabels: { enabled: false },
     stroke: { width: 4 },
   };
@@ -216,17 +216,10 @@ const VolunteerDashboard = () => {
           <ReactApexChart options={statusOptions} series={statusSeries} type="donut" height={260} />
         </ChartCard>
 
-        <ChartCard title="Attendance breakdown (This Month)" badgeText="CURRENT MONTH" badgeColor="bg-blue-100 text-blue-600 border-blue-300">
-          <div className="text-xs text-gray-500 mb-2">Full day / half day / leave / absent</div>
-          <ReactApexChart options={attendanceOptions} series={attendanceSeries} type="donut" height={260} />
-        </ChartCard>
-
         <ChartCard title="Volunteer type mix" badgeText="VOLUNTEER-ONLY" badgeColor="bg-gray-100 text-gray-600 border-gray-300">
           <ReactApexChart options={typeOptions} series={typeSeries} type="donut" height={260} />
         </ChartCard>
-      </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 mb-4">
         <ChartCard title="Volunteer Tasks" badgeText="TASKS" badgeColor="bg-blue-50 text-blue-700 border-blue-200">
           <div className="bg-blue-50 text-blue-800 p-2 rounded text-[10px] mb-2">
             Task completion status for all assigned volunteers.

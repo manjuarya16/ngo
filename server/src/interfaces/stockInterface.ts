@@ -27,7 +27,14 @@ export type StockUnit =
   | "Strip"
   | "Vial";
 
-export type StockInSource = "Purchase" | "Donation" | "CSR" | "Self Purchase";
+export type StockInSource =
+  | "Purchase"
+  | "Donation"
+  | "CSR"
+  | "Self Purchase"
+  | "Self Entry"
+  | "Update Master"
+  | "Stock Master";
 
 export type StockOutPurpose =
   | "Monthly Ration"
@@ -47,6 +54,8 @@ export interface StockItemPayload {
   min_stock?: number | string;
   location?: string | null;
   status?: "Active" | "Inactive";
+  consumable_type?: string | null;
+  item_type?: string | null;
   // New: link to beneficiary_master for auto-tracking
   benefit_category_id?: number | string | null;
   benefit_item_id?: number | string | null;
